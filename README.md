@@ -67,6 +67,8 @@ The server does not apply migrations on start. Run `npm run db:migrate` after yo
 
 ## API
 
+Every endpoint requires a session, except `GET /health` and `POST /auth/login`. Without a valid session, any other request returns 401, also for an unknown path. New routes are protected by default: `src/app.ts` checks the session once, before all of them.
+
 | Request                          | Status | Body                 |
 | -------------------------------- | ------ | -------------------- |
 | `GET /health`, database responds | 200    | `{"status":"ok"}`    |
@@ -86,7 +88,18 @@ curl -i http://127.0.0.1:3000/auth/login \
 | `POST /auth/login`, invalid JSON or a missing or non-string field | 400    | Error                                                      |
 | `POST /auth/login`, unknown username or wrong password            | 401    | Error, the same in both cases                              |
 
-A successful login sets the `session` cookie for 7 days. No endpoint requires it yet.
+A successful login sets the `session` cookie for 7 days. Send the cookie with every other request. The session ends 7 days after login, and using it does not extend it.
+
+### Current employee
+
+```bash
+curl -i http://127.0.0.1:3000/auth/me -H 'Cookie: session=token from the login response'
+```
+
+| Request                             | Status | Body                                                       |
+| ----------------------------------- | ------ | ---------------------------------------------------------- |
+| `GET /auth/me`, valid session       | 200    | `{"id":1,"username":"admin","role":"admin","active":true}` |
+| `GET /auth/me`, no or wrong session | 401    | Error                                                      |
 
 ### Errors
 
@@ -102,7 +115,7 @@ Node.js rejects a request that it cannot parse, such as one with a malformed req
 
 Code is grouped by feature, and tests are next to the code they test.
 
-- `src/auth/`: login, sessions and password hashing
+- `src/auth/`: login, sessions, access rule and password hashing
 - `src/employees/`: username and password rules, first admin script
 - `src/health/`: health check
 - `src/db/`: database connection, schema and migration runner

@@ -1,31 +1,12 @@
 import { createHash } from "node:crypto";
 import request from "supertest";
 import { expect, it } from "vitest";
-import { createApp } from "../app.ts";
-import type { Config } from "../config.ts";
-import { createTestDatabase } from "../db/test-database.ts";
-import { createFirstAdmin } from "../employees/create-first-admin.ts";
-
-const USERNAME = "olena";
-const PASSWORD = "correct horse battery";
-
-async function createAppWithAdmin(nodeEnv: Config["nodeEnv"] = "test") {
-  const db = createTestDatabase();
-  await createFirstAdmin(db, {
-    ADMIN_USERNAME: USERNAME,
-    ADMIN_PASSWORD: PASSWORD,
-  });
-  return { db, app: createApp(db, { nodeEnv }) };
-}
-
-/** Splits the only `Set-Cookie` header into the token and the attributes. */
-function readSessionCookie(response: request.Response) {
-  const cookies = response.get("Set-Cookie") ?? [];
-  expect(cookies).toHaveLength(1);
-  const [pair = "", ...attributes] = (cookies[0] ?? "").split("; ");
-  expect(pair).toMatch(/^session=/);
-  return { token: pair.slice("session=".length), attributes };
-}
+import {
+  createAppWithAdmin,
+  PASSWORD,
+  readSessionCookie,
+  USERNAME,
+} from "./test-login.ts";
 
 it.each(["olena", "OLENA", "Olena"])(
   "logs in as %s and returns the employee",

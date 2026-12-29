@@ -1,5 +1,6 @@
 import express, { type Express } from "express";
-import { createAuthRouter } from "./auth/auth-router.ts";
+import { createAuthRouter, createLoginRouter } from "./auth/auth-router.ts";
+import { requireSession } from "./auth/require-session.ts";
 import type { Config } from "./config.ts";
 import type { Database } from "./db/database.ts";
 import { createHealthRouter } from "./health/health-router.ts";
@@ -12,9 +13,17 @@ export function createApp(
   const app = express();
   app.disable("x-powered-by");
 
-  app.use(express.json());
+  // Express routers answer OPTIONS themselves, also the public ones below.
+  app.options("/{*path}", requireSession(db));
+
+  // Public endpoints. Everything after `requireSession` needs a session.
   app.use(createHealthRouter(db));
-  app.use(createAuthRouter(db, { secureCookies: nodeEnv === "production" }));
+  app.use(createLoginRouter(db, { secureCookies: nodeEnv === "production" }));
+
+  // Before the body parser, so that bodies from strangers are not parsed.
+  app.use(requireSession(db));
+  app.use(express.json());
+  app.use(createAuthRouter());
 
   // These two must stay last: they catch what the routes above did not handle.
   app.use(handleNotFound);
