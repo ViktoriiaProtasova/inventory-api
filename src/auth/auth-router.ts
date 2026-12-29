@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import express, { Router } from "express";
+import express, { type CookieOptions, Router } from "express";
 import { z } from "zod";
 import type { Database } from "../db/database.ts";
 import { employees } from "../db/schema.ts";
@@ -7,8 +7,12 @@ import { describeProblems } from "../describe-problems.ts";
 import { normalizeUsername } from "../employees/credentials.ts";
 import { sendError } from "../http/errors.ts";
 import { createDummyHash, verifyPassword } from "./password.ts";
-import { getCurrentEmployee } from "./require-session.ts";
-import { createSession, SESSION_LIFETIME_MS } from "./sessions.ts";
+import { getCurrentEmployee, readSessionToken } from "./require-session.ts";
+import {
+  createSession,
+  deleteSession,
+  SESSION_LIFETIME_MS,
+} from "./sessions.ts";
 
 // The rules for new employees do not apply here: breaking them is a 401.
 const loginSchema = z.object({
@@ -16,10 +20,14 @@ const loginSchema = z.object({
   password: z.string("must be a string"),
 });
 
+interface AuthRouterOptions {
+  secureCookies: boolean;
+}
+
 /** Login is public, so it parses its own body. */
 export function createLoginRouter(
   db: Database,
-  { secureCookies }: { secureCookies: boolean },
+  { secureCookies }: AuthRouterOptions,
 ): Router {
   const router = Router();
   const dummyHash = createDummyHash();
@@ -47,11 +55,9 @@ export function createLoginRouter(
       return;
     }
 
-    res.cookie("session", createSession(db, employee.id), {
-      httpOnly: true,
-      sameSite: "lax",
-      secure: secureCookies,
-      path: "/",
+    const token = createSession(db, employee.id, readSessionToken(req));
+    res.cookie("session", token, {
+      ...getCookieAttributes(secureCookies),
       maxAge: SESSION_LIFETIME_MS,
     });
     const { id, username, role, active } = employee;
@@ -62,12 +68,26 @@ export function createLoginRouter(
 }
 
 /** Must be mounted after `requireSession`. */
-export function createAuthRouter(): Router {
+export function createAuthRouter(
+  db: Database,
+  { secureCookies }: AuthRouterOptions,
+): Router {
   const router = Router();
 
   router.get("/auth/me", (_req, res) => {
     res.json(getCurrentEmployee(res));
   });
 
+  router.post("/auth/logout", (req, res) => {
+    const token = readSessionToken(req);
+    if (token !== undefined) deleteSession(db, token);
+    res.clearCookie("session", getCookieAttributes(secureCookies));
+    res.status(204).end();
+  });
+
   return router;
+}
+
+function getCookieAttributes(secure: boolean): CookieOptions {
+  return { httpOnly: true, sameSite: "lax", secure, path: "/" };
 }

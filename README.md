@@ -90,6 +90,8 @@ curl -i http://127.0.0.1:3000/auth/login \
 
 A successful login sets the `session` cookie for 7 days. Send the cookie with every other request. The session ends 7 days after login, and using it does not extend it.
 
+If the login request sends the cookie of a valid session, the new session replaces that one. A successful login also deletes all expired sessions from the database. There is no background cleanup.
+
 ### Current employee
 
 ```bash
@@ -100,6 +102,19 @@ curl -i http://127.0.0.1:3000/auth/me -H 'Cookie: session=token from the login r
 | ----------------------------------- | ------ | ---------------------------------------------------------- |
 | `GET /auth/me`, valid session       | 200    | `{"id":1,"username":"admin","role":"admin","active":true}` |
 | `GET /auth/me`, no or wrong session | 401    | Error                                                      |
+
+### Logout
+
+```bash
+curl -i -X POST http://127.0.0.1:3000/auth/logout -H 'Cookie: session=token from the login response'
+```
+
+| Request                                  | Status | Body  |
+| ---------------------------------------- | ------ | ----- |
+| `POST /auth/logout`, valid session       | 204    | None  |
+| `POST /auth/logout`, no or wrong session | 401    | Error |
+
+Logout deletes the current session and clears the cookie. Other sessions of the same employee keep working.
 
 ### Errors
 
@@ -115,7 +130,7 @@ Node.js rejects a request that it cannot parse, such as one with a malformed req
 
 Code is grouped by feature, and tests are next to the code they test.
 
-- `src/auth/`: login, sessions, access rule and password hashing
+- `src/auth/`: login, logout, sessions, access rule and password hashing
 - `src/employees/`: username and password rules, first admin script
 - `src/health/`: health check
 - `src/db/`: database connection, schema and migration runner

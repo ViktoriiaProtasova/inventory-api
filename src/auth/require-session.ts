@@ -1,4 +1,4 @@
-import type { RequestHandler, Response } from "express";
+import type { Request, RequestHandler, Response } from "express";
 import type { Database } from "../db/database.ts";
 import { sendError } from "../http/errors.ts";
 import { type CurrentEmployee, findSessionEmployee } from "./sessions.ts";
@@ -15,7 +15,7 @@ declare global {
 /** Lets a request through only if its cookie belongs to a valid session. */
 export function requireSession(db: Database): RequestHandler {
   return (req, res, next) => {
-    const token = readSessionToken(req.headers.cookie);
+    const token = readSessionToken(req);
     const employee =
       token === undefined ? undefined : findSessionEmployee(db, token);
     if (!employee) {
@@ -34,6 +34,7 @@ export function getCurrentEmployee(res: Response): CurrentEmployee {
   return employee;
 }
 
-function readSessionToken(cookieHeader = ""): string | undefined {
-  return /(?:^|;)\s*session=([^;\s]+)/.exec(cookieHeader)?.[1];
+/** Returns the token from the session cookie. It may be invalid. */
+export function readSessionToken(req: Request): string | undefined {
+  return /(?:^|;)\s*session=([^;\s]+)/.exec(req.headers.cookie ?? "")?.[1];
 }

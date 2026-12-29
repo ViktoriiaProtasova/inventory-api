@@ -1,12 +1,20 @@
 import { createHash } from "node:crypto";
 import request from "supertest";
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+import { employees } from "../db/schema.ts";
 import {
   createAppWithAdmin,
+  createAppWithSession,
+  getMeStatus,
+  logIn,
   PASSWORD,
   readSessionCookie,
   USERNAME,
 } from "./test-login.ts";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 it.each(["olena", "OLENA", "Olena"])(
   "logs in as %s and returns the employee",
@@ -66,6 +74,62 @@ it("gives each login its own token", async () => {
   const second = readSessionCookie(await login());
 
   expect(first.token).not.toBe(second.token);
+});
+
+it("replaces the session of the same device", async () => {
+  const { app, cookie: oldCookie } = await createAppWithSession();
+  const otherDevice = await logIn(app);
+
+  const { cookie: newCookie } = await logIn(app, { cookie: oldCookie });
+
+  expect(await getMeStatus(app, oldCookie)).toBe(401);
+  expect(await getMeStatus(app, newCookie)).toBe(200);
+  expect(await getMeStatus(app, otherDevice.cookie)).toBe(200);
+});
+
+it("deletes the expired sessions of all employees", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-01-01T12:00:00Z") });
+  const { db, app, cookie: expired } = await createAppWithSession();
+  // The API cannot create employees yet.
+  const [admin] = db.select().from(employees).all();
+  db.insert(employees)
+    .values({
+      username: "taras",
+      passwordHash: admin?.passwordHash ?? "",
+      role: "storekeeper",
+    })
+    .run();
+  const { cookie: expiredOfOther } = await logIn(app, { username: "taras" });
+  vi.setSystemTime(new Date("2026-01-01T12:00:00.001Z"));
+  const { cookie: active } = await logIn(app, { username: "taras" });
+
+  vi.setSystemTime(new Date("2026-01-08T12:00:00Z"));
+  await logIn(app);
+
+  // Back in time, only a deleted session is still invalid.
+  vi.setSystemTime(new Date("2026-01-02T12:00:00Z"));
+  expect(await getMeStatus(app, expired)).toBe(401);
+  expect(await getMeStatus(app, expiredOfOther)).toBe(401);
+  expect(await getMeStatus(app, active)).toBe(200);
+});
+
+it.each([
+  [
+    "wrong credentials",
+    { username: USERNAME, password: "wrong password" },
+    401,
+  ],
+  ["a missing password", { username: USERNAME }, 400],
+])("keeps the session after a login with %s", async (_name, body, status) => {
+  const { app, cookie } = await createAppWithSession();
+
+  const response = await request(app)
+    .post("/auth/login")
+    .set("Cookie", cookie)
+    .send(body);
+
+  expect(response.status).toBe(status);
+  expect(await getMeStatus(app, cookie)).toBe(200);
 });
 
 it.each([

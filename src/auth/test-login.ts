@@ -1,3 +1,4 @@
+import type { Express } from "express";
 import request from "supertest";
 import { expect } from "vitest";
 import { createApp } from "../app.ts";
@@ -21,11 +22,26 @@ export async function createAppWithAdmin(nodeEnv: Config["nodeEnv"] = "test") {
 /** Creates the application with one admin and logs in as them. */
 export async function createAppWithSession() {
   const { db, app } = await createAppWithAdmin();
+  return { db, app, ...(await logIn(app)) };
+}
+
+/** Logs in, optionally from a device that already has a cookie. */
+export async function logIn(
+  app: Express,
+  { cookie = "", username = USERNAME } = {},
+) {
   const response = await request(app)
     .post("/auth/login")
-    .send({ username: USERNAME, password: PASSWORD });
+    .set("Cookie", cookie)
+    .send({ username, password: PASSWORD });
   const { token } = readSessionCookie(response);
-  return { db, app, token, cookie: `session=${token}` };
+  return { token, cookie: `session=${token}` };
+}
+
+/** Returns 200 if the cookie belongs to a valid session, otherwise 401. */
+export async function getMeStatus(app: Express, cookie: string) {
+  const response = await request(app).get("/auth/me").set("Cookie", cookie);
+  return response.status;
 }
 
 /** Splits the only `Set-Cookie` header into the token and the attributes. */

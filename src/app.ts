@@ -12,18 +12,19 @@ export function createApp(
 ): Express {
   const app = express();
   app.disable("x-powered-by");
+  const authOptions = { secureCookies: nodeEnv === "production" };
 
   // Express routers answer OPTIONS themselves, also the public ones below.
   app.options("/{*path}", requireSession(db));
 
   // Public endpoints. Everything after `requireSession` needs a session.
   app.use(createHealthRouter(db));
-  app.use(createLoginRouter(db, { secureCookies: nodeEnv === "production" }));
+  app.use(createLoginRouter(db, authOptions));
 
   // Before the body parser, so that bodies from strangers are not parsed.
   app.use(requireSession(db));
   app.use(express.json());
-  app.use(createAuthRouter());
+  app.use(createAuthRouter(db, authOptions));
 
   // These two must stay last: they catch what the routes above did not handle.
   app.use(handleNotFound);

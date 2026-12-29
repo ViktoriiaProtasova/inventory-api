@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { and, eq, gt } from "drizzle-orm";
+import { and, eq, gt, lte } from "drizzle-orm";
 import type { Database } from "../db/database.ts";
 import { employees, sessions } from "../db/schema.ts";
 
@@ -9,17 +9,43 @@ export type CurrentEmployee = NonNullable<
   ReturnType<typeof findSessionEmployee>
 >;
 
-/** Starts a session and returns its token, which is not stored anywhere. */
-export function createSession(db: Database, employeeId: number): string {
+/**
+ * Starts a session and returns its token, which is not stored anywhere. Deletes
+ * the session of `replacedToken`, the previous one on the same device, and all
+ * expired sessions: there is no background cleanup.
+ */
+export function createSession(
+  db: Database,
+  employeeId: number,
+  replacedToken?: string,
+): string {
   const token = randomBytes(32).toString("base64url");
-  db.insert(sessions)
-    .values({
-      tokenHash: hashToken(token),
-      employeeId,
-      expiresAt: new Date(Date.now() + SESSION_LIFETIME_MS),
-    })
-    .run();
+  const now = Date.now();
+  db.transaction((tx) => {
+    tx.delete(sessions)
+      .where(lte(sessions.expiresAt, new Date(now)))
+      .run();
+    if (replacedToken !== undefined) {
+      tx.delete(sessions)
+        .where(eq(sessions.tokenHash, hashToken(replacedToken)))
+        .run();
+    }
+    tx.insert(sessions)
+      .values({
+        tokenHash: hashToken(token),
+        employeeId,
+        expiresAt: new Date(now + SESSION_LIFETIME_MS),
+      })
+      .run();
+  });
   return token;
+}
+
+/** Ends the session that the token belongs to, if there is one. */
+export function deleteSession(db: Database, token: string): void {
+  db.delete(sessions)
+    .where(eq(sessions.tokenHash, hashToken(token)))
+    .run();
 }
 
 /**
