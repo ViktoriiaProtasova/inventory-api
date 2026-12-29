@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory management API for a small shop. Employees can log in; there are no stock endpoints yet.
+Inventory management API for a small shop. Employees can log in, and admins can create and list employees. There are no stock endpoints yet.
 
 ## Requirements
 
@@ -33,7 +33,7 @@ A username has 3 to 32 characters: Latin letters, digits, `.`, `_` and `-`. Lett
 
 If any admin exists, the script changes nothing and exits with code 0. It never prints the password.
 
-Keep two admins. There is no password reset, so if the only admin forgets the password, the only way to help is to edit the database. The API cannot create employees yet, so the second admin has to wait for that endpoint.
+Keep two admins. There is no password reset, so if the only admin forgets the password, the only way to help is to edit the database. Create the second admin with [`POST /employees`](#employees).
 
 ## Configuration
 
@@ -116,6 +116,30 @@ curl -i -X POST http://127.0.0.1:3000/auth/logout -H 'Cookie: session=token from
 
 Logout deletes the current session and clears the cookie. Other sessions of the same employee keep working.
 
+### Employees
+
+Only an admin can use these endpoints.
+
+```bash
+curl -i http://127.0.0.1:3000/employees \
+  -H 'Cookie: session=token from the login response' \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"taras","password":"initial password","role":"storekeeper"}'
+
+curl -i http://127.0.0.1:3000/employees -H 'Cookie: session=token from the login response'
+```
+
+| Request                                   | Status | Body                                                             |
+| ----------------------------------------- | ------ | ---------------------------------------------------------------- |
+| `POST /employees`, valid values           | 201    | `{"id":2,"username":"taras","role":"storekeeper","active":true}` |
+| `POST /employees`, invalid JSON or values | 400    | Error                                                            |
+| `POST /employees`, taken username         | 409    | Error                                                            |
+| `GET /employees`                          | 200    | Array of all employees, in the same format                       |
+| Both, no or wrong session                 | 401    | Error                                                            |
+| Both, session of a storekeeper            | 403    | Error                                                            |
+
+`role` is `admin` or `storekeeper`. The username and password follow the rules in [First admin](#first-admin). The username is stored in lowercase, so names that differ only in letter case are the same. The new employee can log in immediately.
+
 ### Errors
 
 All other errors that the application returns use one format:
@@ -130,8 +154,8 @@ Node.js rejects a request that it cannot parse, such as one with a malformed req
 
 Code is grouped by feature, and tests are next to the code they test.
 
-- `src/auth/`: login, logout, sessions, access rule and password hashing
-- `src/employees/`: username and password rules, first admin script
+- `src/auth/`: login, logout, sessions, access rules and password hashing
+- `src/employees/`: creating and listing employees, username and password rules, first admin script
 - `src/health/`: health check
 - `src/db/`: database connection, schema and migration runner
 - `src/http/`: shared error handling

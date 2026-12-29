@@ -38,6 +38,19 @@ export async function logIn(
   return { token, cookie: `session=${token}` };
 }
 
+/** Creates a storekeeper with `PASSWORD` through the API, as an admin. */
+export async function createStorekeeper(
+  app: Express,
+  adminCookie: string,
+  username: string,
+) {
+  const response = await request(app)
+    .post("/employees")
+    .set("Cookie", adminCookie)
+    .send({ username, password: PASSWORD, role: "storekeeper" });
+  expect(response.status).toBe(201);
+}
+
 /** Returns 200 if the cookie belongs to a valid session, otherwise 401. */
 export async function getMeStatus(app: Express, cookie: string) {
   const response = await request(app).get("/auth/me").set("Cookie", cookie);

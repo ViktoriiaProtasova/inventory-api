@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import request from "supertest";
 import { afterEach, expect, it, vi } from "vitest";
-import { employees } from "../db/schema.ts";
 import {
   createAppWithAdmin,
   createAppWithSession,
+  createStorekeeper,
   getMeStatus,
   logIn,
   PASSWORD,
@@ -87,18 +87,30 @@ it("replaces the session of the same device", async () => {
   expect(await getMeStatus(app, otherDevice.cookie)).toBe(200);
 });
 
+it("replaces the session of another employee on a shared computer", async () => {
+  const { app, cookie: oldCookie } = await createAppWithSession();
+  await createStorekeeper(app, oldCookie, "taras");
+
+  const { cookie: newCookie } = await logIn(app, {
+    cookie: oldCookie,
+    username: "taras",
+  });
+
+  expect(await getMeStatus(app, oldCookie)).toBe(401);
+  const me = await request(app).get("/auth/me").set("Cookie", newCookie);
+  expect(me.status).toBe(200);
+  expect(me.body).toEqual({
+    id: 2,
+    username: "taras",
+    role: "storekeeper",
+    active: true,
+  });
+});
+
 it("deletes the expired sessions of all employees", async () => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-01-01T12:00:00Z") });
-  const { db, app, cookie: expired } = await createAppWithSession();
-  // The API cannot create employees yet.
-  const [admin] = db.select().from(employees).all();
-  db.insert(employees)
-    .values({
-      username: "taras",
-      passwordHash: admin?.passwordHash ?? "",
-      role: "storekeeper",
-    })
-    .run();
+  const { app, cookie: expired } = await createAppWithSession();
+  await createStorekeeper(app, expired, "taras");
   const { cookie: expiredOfOther } = await logIn(app, { username: "taras" });
   vi.setSystemTime(new Date("2026-01-01T12:00:00.001Z"));
   const { cookie: active } = await logIn(app, { username: "taras" });
