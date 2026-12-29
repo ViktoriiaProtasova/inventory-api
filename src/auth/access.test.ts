@@ -61,7 +61,7 @@ it("keeps a session for 7 days after login, even if it is used", async () => {
 
 it("returns 401 for the session of a deactivated employee", async () => {
   const { db, app, cookie } = await createAppWithSession();
-  // The API cannot deactivate employees yet.
+  // Not through the API, because that would also delete the session.
   db.update(employees).set({ active: false }).run();
 
   const response = await request(app).get("/auth/me").set("Cookie", cookie);

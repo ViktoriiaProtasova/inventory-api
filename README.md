@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory management API for a small shop. Employees can log in, and admins can create and list employees. There are no stock endpoints yet.
+Inventory management API for a small shop. Employees can log in, and admins can create, list and deactivate employees. There are no stock endpoints yet.
 
 ## Requirements
 
@@ -82,11 +82,11 @@ curl -i http://127.0.0.1:3000/auth/login \
   -d '{"username":"admin","password":"your password"}'
 ```
 
-| Request                                                           | Status | Body                                                       |
-| ----------------------------------------------------------------- | ------ | ---------------------------------------------------------- |
-| `POST /auth/login`, correct credentials                           | 200    | `{"id":1,"username":"admin","role":"admin","active":true}` |
-| `POST /auth/login`, invalid JSON or a missing or non-string field | 400    | Error                                                      |
-| `POST /auth/login`, unknown username or wrong password            | 401    | Error, the same in both cases                              |
+| Request                                                                                | Status | Body                                                       |
+| -------------------------------------------------------------------------------------- | ------ | ---------------------------------------------------------- |
+| `POST /auth/login`, correct credentials                                                | 200    | `{"id":1,"username":"admin","role":"admin","active":true}` |
+| `POST /auth/login`, invalid JSON or a missing or non-string field                      | 400    | Error                                                      |
+| `POST /auth/login`, unknown username or wrong password, or the employee is deactivated | 401    | Error, the same in all cases                               |
 
 A successful login sets the `session` cookie for 7 days. Send the cookie with every other request. The session ends 7 days after login, and using it does not extend it.
 
@@ -118,7 +118,7 @@ Logout deletes the current session and clears the cookie. Other sessions of the 
 
 ### Employees
 
-Only an admin can use these endpoints.
+Only an admin can use these endpoints. Employees are deactivated, never deleted.
 
 ```bash
 curl -i http://127.0.0.1:3000/employees \
@@ -127,18 +127,32 @@ curl -i http://127.0.0.1:3000/employees \
   -d '{"username":"taras","password":"initial password","role":"storekeeper"}'
 
 curl -i http://127.0.0.1:3000/employees -H 'Cookie: session=token from the login response'
+
+curl -i -X POST http://127.0.0.1:3000/employees/2/deactivate -H 'Cookie: session=token from the login response'
 ```
 
-| Request                                   | Status | Body                                                             |
-| ----------------------------------------- | ------ | ---------------------------------------------------------------- |
-| `POST /employees`, valid values           | 201    | `{"id":2,"username":"taras","role":"storekeeper","active":true}` |
-| `POST /employees`, invalid JSON or values | 400    | Error                                                            |
-| `POST /employees`, taken username         | 409    | Error                                                            |
-| `GET /employees`                          | 200    | Array of all employees, in the same format                       |
-| Both, no or wrong session                 | 401    | Error                                                            |
-| Both, session of a storekeeper            | 403    | Error                                                            |
+| Request                                                       | Status | Body                                                             |
+| ------------------------------------------------------------- | ------ | ---------------------------------------------------------------- |
+| `POST /employees`, valid values                               | 201    | `{"id":2,"username":"taras","role":"storekeeper","active":true}` |
+| `POST /employees`, invalid JSON or values                     | 400    | Error                                                            |
+| `POST /employees`, taken username                             | 409    | Error                                                            |
+| `GET /employees`                                              | 200    | Array of all employees, in the same format                       |
+| `POST /employees/:id/deactivate`                              | 204    | None, also if the employee is already deactivated                |
+| `POST /employees/:id/deactivate`, own `id`                    | 409    | Error                                                            |
+| `POST /employees/:id/deactivate`, unknown or non-integer `id` | 404    | Error                                                            |
+| All, no or wrong session                                      | 401    | Error                                                            |
+| All, session of a storekeeper                                 | 403    | Error                                                            |
 
 `role` is `admin` or `storekeeper`. The username and password follow the rules in [First admin](#first-admin). The username is stored in lowercase, so names that differ only in letter case are the same. The new employee can log in immediately.
+
+Deactivation ends all sessions of the employee immediately, and they cannot log in again. They stay in the list with `"active":false`, and their username stays taken. Admins cannot deactivate themselves, so at least one active admin always remains.
+
+There is no password change and no reactivation. If the password of an employee was exposed, replace the employee:
+
+1. Deactivate the employee, so that the exposed password stops working.
+2. Create a new employee with the same role, a different username and a new password.
+
+If it is the password of the only admin, create a second admin, log in as the second one and deactivate the first.
 
 ### Errors
 
@@ -155,7 +169,7 @@ Node.js rejects a request that it cannot parse, such as one with a malformed req
 Code is grouped by feature, and tests are next to the code they test.
 
 - `src/auth/`: login, logout, sessions, access rules and password hashing
-- `src/employees/`: creating and listing employees, username and password rules, first admin script
+- `src/employees/`: creating, listing and deactivating employees, username and password rules, first admin script
 - `src/health/`: health check
 - `src/db/`: database connection, schema and migration runner
 - `src/http/`: shared error handling

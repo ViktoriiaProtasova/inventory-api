@@ -1,9 +1,9 @@
 import { and, eq } from "drizzle-orm";
 import type { Database } from "../db/database.ts";
-import { employees } from "../db/schema.ts";
+import { employees, sessions } from "../db/schema.ts";
 
-// The columns that a response may contain. Never add the password hash.
-const publicColumns = {
+/** The columns that a response may contain. Never add the password hash. */
+export const publicColumns = {
   id: employees.id,
   username: employees.username,
   role: employees.role,
@@ -35,18 +35,7 @@ export function createEmployee(
   // can deactivate the acting employee between the check and the insert.
   return db.transaction(
     (tx) => {
-      const actingAdmin = tx
-        .select({ id: employees.id })
-        .from(employees)
-        .where(
-          and(
-            eq(employees.id, actingEmployeeId),
-            eq(employees.role, "admin"),
-            eq(employees.active, true),
-          ),
-        )
-        .get();
-      if (!actingAdmin) return "not-active-admin";
+      if (!isActiveAdmin(tx, actingEmployeeId)) return "not-active-admin";
 
       const [created] = tx
         .insert(employees)
@@ -58,4 +47,51 @@ export function createEmployee(
     },
     { behavior: "immediate" },
   );
+}
+
+/**
+ * Deactivates an employee on behalf of `actingEmployeeId` and ends all their
+ * sessions. Does nothing if they are already deactivated.
+ *
+ * @returns the reason why nothing was changed, or `undefined` on success.
+ */
+export function deactivateEmployee(
+  db: Database,
+  actingEmployeeId: number,
+  id: number,
+) {
+  // "immediate" makes simultaneous deactivations wait for each other, so that
+  // two admins cannot deactivate each other.
+  return db.transaction(
+    (tx) => {
+      if (!isActiveAdmin(tx, actingEmployeeId)) return "not-active-admin";
+      if (id === actingEmployeeId) return "self";
+
+      const { changes } = tx
+        .update(employees)
+        .set({ active: false })
+        .where(eq(employees.id, id))
+        .run();
+      if (changes === 0) return "not-found";
+
+      tx.delete(sessions).where(eq(sessions.employeeId, id)).run();
+      return undefined;
+    },
+    { behavior: "immediate" },
+  );
+}
+
+function isActiveAdmin(db: Pick<Database, "select">, id: number): boolean {
+  const admin = db
+    .select({ id: employees.id })
+    .from(employees)
+    .where(
+      and(
+        eq(employees.id, id),
+        eq(employees.role, "admin"),
+        eq(employees.active, true),
+      ),
+    )
+    .get();
+  return admin !== undefined;
 }

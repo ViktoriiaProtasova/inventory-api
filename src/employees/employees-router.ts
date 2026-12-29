@@ -8,7 +8,11 @@ import { employees } from "../db/schema.ts";
 import { describeProblems } from "../describe-problems.ts";
 import { sendError } from "../http/errors.ts";
 import { passwordSchema, usernameSchema } from "./credentials.ts";
-import { createEmployee, listEmployees } from "./employees.ts";
+import {
+  createEmployee,
+  deactivateEmployee,
+  listEmployees,
+} from "./employees.ts";
 
 const roles = employees.role.enumValues;
 
@@ -17,6 +21,9 @@ const newEmployeeSchema = z.object({
   password: z.string("must be a string").pipe(passwordSchema),
   role: z.enum(roles, `must be one of: ${roles.join(", ")}`),
 });
+
+// Only digits: `Number` also accepts forms such as "0x2" and "2.0".
+const idSchema = z.string().regex(/^\d+$/).transform(Number);
 
 /** Must be mounted after `requireSession` and the JSON body parser. */
 export function createEmployeesRouter(db: Database): Router {
@@ -50,6 +57,28 @@ export function createEmployeesRouter(db: Database): Router {
       return;
     }
     res.status(201).json(result);
+  });
+
+  router.post("/employees/:id/deactivate", requireAdmin, (req, res) => {
+    const id = idSchema.safeParse(req.params.id);
+    if (!id.success) {
+      sendError(res, 404, "Employee not found");
+      return;
+    }
+
+    switch (deactivateEmployee(db, getCurrentEmployee(res).id, id.data)) {
+      case "not-active-admin":
+        sendError(res, 401, "Authentication required");
+        return;
+      case "self":
+        sendError(res, 409, "You cannot deactivate yourself");
+        return;
+      case "not-found":
+        sendError(res, 404, "Employee not found");
+        return;
+      case undefined:
+        res.status(204).end();
+    }
   });
 
   return router;

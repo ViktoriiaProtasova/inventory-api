@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import express, { type CookieOptions, Router } from "express";
 import { z } from "zod";
 import type { Database } from "../db/database.ts";
@@ -40,28 +40,37 @@ export function createLoginRouter(
     }
 
     const employee = db
-      .select()
+      .select({ id: employees.id, passwordHash: employees.passwordHash })
       .from(employees)
-      .where(eq(employees.username, normalizeUsername(body.data.username)))
+      .where(
+        and(
+          eq(employees.username, normalizeUsername(body.data.username)),
+          eq(employees.active, true),
+        ),
+      )
       .get();
     // Always verify something, so that the response time does not show whether
-    // the username exists.
+    // the username exists or the employee is deactivated.
     const passwordMatches = await verifyPassword(
       body.data.password,
       employee?.passwordHash ?? dummyHash,
     );
-    if (!employee || !passwordMatches) {
+    // The employee may have been deactivated while the password was verified.
+    // Then there is no session either.
+    const session =
+      employee && passwordMatches
+        ? createSession(db, employee.id, readSessionToken(req))
+        : undefined;
+    if (!session) {
       sendError(res, 401, "Wrong username or password");
       return;
     }
 
-    const token = createSession(db, employee.id, readSessionToken(req));
-    res.cookie("session", token, {
+    res.cookie("session", session.token, {
       ...getCookieAttributes(secureCookies),
       maxAge: SESSION_LIFETIME_MS,
     });
-    const { id, username, role, active } = employee;
-    res.json({ id, username, role, active });
+    res.json(session.employee);
   });
 
   return router;
