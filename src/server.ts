@@ -1,36 +1,43 @@
 import { createApp } from "./app.ts";
-import { type Config, loadConfig } from "./config.ts";
-import { openDatabase } from "./db/database.ts";
+import { loadConfig } from "./config.ts";
+import { closeDatabase, openDatabase } from "./db/database.ts";
+import { closeServer } from "./http/close-server.ts";
 
 const HOST = "127.0.0.1";
+const SHUTDOWN_GRACE_MS = 3000;
 
-function readConfigOrExit(): Config {
+function prepareOrExit() {
   try {
-    return loadConfig(process.env);
+    const { port, databasePath } = loadConfig(process.env);
+    return { port, db: openDatabase(databasePath) };
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);
     process.exit(1);
   }
 }
 
-const config = readConfigOrExit();
-const db = openDatabase(config.databasePath);
+const { port, db } = prepareOrExit();
 
-const server = createApp(db).listen(config.port, HOST, (error) => {
+const server = createApp(db).listen(port, HOST, (error) => {
   if (error) {
     console.error("Server failed to start:", error.message);
-    db.$client.close();
+    closeDatabase(db);
     process.exitCode = 1;
     return;
   }
-  console.log(`Server is listening on http://${HOST}:${config.port}`);
+  console.log(`Server is listening on http://${HOST}:${port}`);
 });
 
-function shutDown(): void {
+async function shutDown(): Promise<void> {
   console.log("Shutting down");
-  server.close(() => {
-    db.$client.close();
-  });
+  try {
+    await closeServer(server, SHUTDOWN_GRACE_MS);
+  } catch (error) {
+    console.error("Server failed to close:", error);
+    process.exitCode = 1;
+  } finally {
+    closeDatabase(db);
+  }
 }
 
 process.once("SIGINT", shutDown);

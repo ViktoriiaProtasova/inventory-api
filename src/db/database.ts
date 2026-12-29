@@ -9,9 +9,21 @@ const migrationsFolder = join(import.meta.dirname, "../../drizzle");
 export type Database = ReturnType<typeof openDatabase>;
 
 export function openDatabase(path: string) {
-  // better-sqlite3 creates the file, but not its parent folder.
-  mkdirSync(dirname(path), { recursive: true });
-  return drizzle(new SqliteClient(path));
+  try {
+    // better-sqlite3 creates the file, but not its parent folder.
+    mkdirSync(dirname(path), { recursive: true });
+    return drizzle(new SqliteClient(path));
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `Cannot open the database file "${path}" (DATABASE_PATH): ${reason}`,
+      { cause: error },
+    );
+  }
+}
+
+export function closeDatabase(db: Database): void {
+  db.$client.close();
 }
 
 export function applyMigrations(db: Database): void {

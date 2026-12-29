@@ -52,11 +52,13 @@ The server does not apply migrations on start. Run `npm run db:migrate` after yo
 | `GET /health`, database responds | 200    | `{"status":"ok"}`    |
 | `GET /health`, database fails    | 503    | `{"status":"error"}` |
 
-All other errors use one format:
+All other errors that the application returns use one format:
 
 ```json
 { "error": { "code": "NOT_FOUND", "message": "Cannot GET /missing" } }
 ```
+
+Node.js rejects a request that it cannot parse, such as one with a malformed request line or too large headers, before it reaches the application. These 4xx responses have no JSON body.
 
 ## Project structure
 

@@ -1,6 +1,7 @@
 import request from "supertest";
 import { afterEach, expect, it, vi } from "vitest";
 import { createApp } from "../app.ts";
+import { closeDatabase } from "../db/database.ts";
 import { createTestDatabase } from "../db/test-database.ts";
 
 afterEach(() => {
@@ -19,7 +20,7 @@ it("returns 200 when the database responds", async () => {
 it("returns 503 and logs the details when the database fails", async () => {
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   const db = createTestDatabase();
-  db.$client.close();
+  closeDatabase(db);
 
   const response = await request(createApp(db)).get("/health");
 

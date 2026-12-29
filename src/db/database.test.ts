@@ -1,9 +1,9 @@
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import { expect, it, onTestFinished } from "vitest";
-import { applyMigrations, openDatabase } from "./database.ts";
+import { applyMigrations, closeDatabase, openDatabase } from "./database.ts";
 import { createTestDatabase } from "./test-database.ts";
 
 it("creates missing folders and opens a database file", () => {
@@ -16,7 +16,7 @@ it("creates missing folders and opens a database file", () => {
     applyMigrations(db);
     expect(db.get(sql`SELECT 1 AS value`)).toEqual({ value: 1 });
   } finally {
-    db.$client.close();
+    closeDatabase(db);
   }
 
   expect(existsSync(path)).toBe(true);
@@ -31,4 +31,16 @@ it("gives each test database its own data", () => {
   expect(
     second.all(sql`SELECT name FROM sqlite_master WHERE name = 'probe'`),
   ).toEqual([]);
+});
+
+it("names DATABASE_PATH when the path cannot be used", () => {
+  const root = mkdtempSync(join(tmpdir(), "inventory-api-"));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  const file = join(root, "file");
+  writeFileSync(file, "");
+
+  expect(() => openDatabase(root)).toThrow(/DATABASE_PATH/);
+  expect(() => openDatabase(join(file, "inventory.db"))).toThrow(
+    /DATABASE_PATH/,
+  );
 });
