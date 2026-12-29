@@ -16,7 +16,7 @@ try {
     closeDatabase(db);
   }
 } catch (error) {
-  // Only the message: a database error object also holds the query parameters.
+  // Only the message: the operator does not need a stack trace.
   const reason = error instanceof Error ? error.message : String(error);
   console.error(`Admin was not created.\n${reason}`);
   process.exitCode = 1;

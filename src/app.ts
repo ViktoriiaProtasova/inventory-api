@@ -10,6 +10,7 @@ export function createApp(
   { nodeEnv }: Pick<Config, "nodeEnv">,
 ): Express {
   const app = express();
+  app.disable("x-powered-by");
 
   app.use(express.json());
   app.use(createHealthRouter(db));

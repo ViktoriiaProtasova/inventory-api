@@ -15,6 +15,7 @@ it("returns 200 when the database responds", async () => {
 
   expect(response.status).toBe(200);
   expect(response.body).toEqual({ status: "ok" });
+  expect(response.headers).not.toHaveProperty("x-powered-by");
 });
 
 it("returns 503 and logs the details when the database fails", async () => {
