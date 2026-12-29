@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import {
   applyMigrations,
   closeDatabase,
@@ -13,6 +13,9 @@ import { employees } from "../db/schema.ts";
 
 const SCRIPT = join(import.meta.dirname, "admin-create.ts");
 const PASSWORD = "correct horse battery";
+
+// Each test starts separate processes, which is slow on a busy computer.
+vi.setConfig({ testTimeout: 20_000 });
 
 /** Creates a migrated database file: another process cannot share `:memory:`. */
 function createDatabaseFile() {
