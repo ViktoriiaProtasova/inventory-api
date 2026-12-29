@@ -1,0 +1,29 @@
+import request from "supertest";
+import { afterEach, expect, it, vi } from "vitest";
+import { createApp } from "../app.ts";
+import { createTestDatabase } from "../db/test-database.ts";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+it("returns 200 when the database responds", async () => {
+  const response = await request(createApp(createTestDatabase())).get(
+    "/health",
+  );
+
+  expect(response.status).toBe(200);
+  expect(response.body).toEqual({ status: "ok" });
+});
+
+it("returns 503 and logs the details when the database fails", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const db = createTestDatabase();
+  db.$client.close();
+
+  const response = await request(createApp(db)).get("/health");
+
+  expect(response.status).toBe(503);
+  expect(response.body).toEqual({ status: "error" });
+  expect(log).toHaveBeenCalledWith("Health check failed:", expect.any(Error));
+});
