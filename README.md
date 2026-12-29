@@ -1,10 +1,10 @@
 # Inventory API
 
-Inventory management API for a small shop. It is currently a skeleton: it has a health check, but no tables or business endpoints.
+Inventory management API for a small shop. Employees can log in; there are no stock endpoints yet.
 
 ## Requirements
 
-- Node.js 24 or later
+- Node.js 24.19 or later
 - npm
 
 ## Getting started
@@ -21,27 +21,47 @@ The server listens on <http://127.0.0.1:3000> and accepts requests only from thi
 curl -i http://127.0.0.1:3000/health
 ```
 
+## First admin
+
+1. Copy `.env.example` to `.env`.
+2. Set `ADMIN_USERNAME` and `ADMIN_PASSWORD` in `.env`.
+3. Run `npm run db:migrate` if you have not done it yet: the script does not apply migrations.
+4. Run `npm run admin:create`.
+5. Clear `ADMIN_PASSWORD` in `.env`.
+
+A username has 3 to 32 characters: Latin letters, digits, `.`, `_` and `-`. Letter case does not matter. A password has 12 to 128 characters. In `.env`, put the password in quotes if it contains `#` or spaces.
+
+If any admin exists, the script changes nothing and exits with code 0. It never prints the password.
+
+Keep two admins. There is no password reset, so if the only admin forgets the password, the only way to help is to edit the database. The API cannot create employees yet, so the second admin has to wait for that endpoint.
+
 ## Configuration
 
-All variables are optional. To change them, copy `.env.example` to `.env`.
+The server needs none of these variables. To change them, copy `.env.example` to `.env`.
 
-| Variable        | Default               | Meaning                          |
-| --------------- | --------------------- | -------------------------------- |
-| `PORT`          | `3000`                | Port the server listens on       |
-| `DATABASE_PATH` | `./data/inventory.db` | Path to the SQLite database file |
+| Variable         | Default               | Meaning                                     |
+| ---------------- | --------------------- | ------------------------------------------- |
+| `NODE_ENV`       | `development`         | `development`, `test` or `production`       |
+| `PORT`           | `3000`                | Port the server listens on                  |
+| `DATABASE_PATH`  | `./data/inventory.db` | Path to the SQLite database file            |
+| `ADMIN_USERNAME` | none                  | First admin, read only by `admin:create`    |
+| `ADMIN_PASSWORD` | none                  | Their password, read only by `admin:create` |
+
+**Warning:** the session cookie is `Secure` only when `NODE_ENV` is `production`. With any other value, browsers also send it over plain HTTP, where others on the network can read it.
 
 ## Commands
 
-| Command               | What it does                                            |
-| --------------------- | ------------------------------------------------------- |
-| `npm run dev`         | Starts the server and restarts it when a file changes   |
-| `npm start`           | Starts the server                                       |
-| `npm test`            | Runs the tests                                          |
-| `npm run typecheck`   | Checks types                                            |
-| `npm run lint`        | Checks lint rules and formatting without changing files |
-| `npm run format`      | Fixes formatting and safe lint problems                 |
-| `npm run db:generate` | Creates a migration from changes in `src/db/schema.ts`  |
-| `npm run db:migrate`  | Applies migrations to the database file                 |
+| Command                | What it does                                            |
+| ---------------------- | ------------------------------------------------------- |
+| `npm run dev`          | Starts the server and restarts it when a file changes   |
+| `npm start`            | Starts the server                                       |
+| `npm test`             | Runs the tests                                          |
+| `npm run typecheck`    | Checks types                                            |
+| `npm run lint`         | Checks lint rules and formatting without changing files |
+| `npm run format`       | Fixes formatting and safe lint problems                 |
+| `npm run db:generate`  | Creates a migration from changes in `src/db/schema.ts`  |
+| `npm run db:migrate`   | Applies migrations to the database file                 |
+| `npm run admin:create` | Creates the first admin                                 |
 
 The server does not apply migrations on start. Run `npm run db:migrate` after you pull or create a migration.
 
@@ -51,6 +71,24 @@ The server does not apply migrations on start. Run `npm run db:migrate` after yo
 | -------------------------------- | ------ | -------------------- |
 | `GET /health`, database responds | 200    | `{"status":"ok"}`    |
 | `GET /health`, database fails    | 503    | `{"status":"error"}` |
+
+### Login
+
+```bash
+curl -i http://127.0.0.1:3000/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"your password"}'
+```
+
+| Request                                                           | Status | Body                                                       |
+| ----------------------------------------------------------------- | ------ | ---------------------------------------------------------- |
+| `POST /auth/login`, correct credentials                           | 200    | `{"id":1,"username":"admin","role":"admin","active":true}` |
+| `POST /auth/login`, invalid JSON or a missing or non-string field | 400    | Error                                                      |
+| `POST /auth/login`, unknown username or wrong password            | 401    | Error, the same in both cases                              |
+
+A successful login sets the `session` cookie for 7 days. No endpoint requires it yet.
+
+### Errors
 
 All other errors that the application returns use one format:
 
@@ -64,6 +102,8 @@ Node.js rejects a request that it cannot parse, such as one with a malformed req
 
 Code is grouped by feature, and tests are next to the code they test.
 
+- `src/auth/`: login, sessions and password hashing
+- `src/employees/`: username and password rules, first admin script
 - `src/health/`: health check
 - `src/db/`: database connection, schema and migration runner
 - `src/http/`: shared error handling

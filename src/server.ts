@@ -8,17 +8,18 @@ const SHUTDOWN_GRACE_MS = 3000;
 
 function prepareOrExit() {
   try {
-    const { port, databasePath } = loadConfig(process.env);
-    return { port, db: openDatabase(databasePath) };
+    const config = loadConfig(process.env);
+    return { config, db: openDatabase(config.databasePath) };
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);
     process.exit(1);
   }
 }
 
-const { port, db } = prepareOrExit();
+const { config, db } = prepareOrExit();
+const { port } = config;
 
-const server = createApp(db).listen(port, HOST, (error) => {
+const server = createApp(db, config).listen(port, HOST, (error) => {
   if (error) {
     console.error("Server failed to start:", error.message);
     closeDatabase(db);

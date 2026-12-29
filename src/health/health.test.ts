@@ -9,9 +9,9 @@ afterEach(() => {
 });
 
 it("returns 200 when the database responds", async () => {
-  const response = await request(createApp(createTestDatabase())).get(
-    "/health",
-  );
+  const response = await request(
+    createApp(createTestDatabase(), { nodeEnv: "test" }),
+  ).get("/health");
 
   expect(response.status).toBe(200);
   expect(response.body).toEqual({ status: "ok" });
@@ -22,7 +22,9 @@ it("returns 503 and logs the details when the database fails", async () => {
   const db = createTestDatabase();
   closeDatabase(db);
 
-  const response = await request(createApp(db)).get("/health");
+  const response = await request(createApp(db, { nodeEnv: "test" })).get(
+    "/health",
+  );
 
   expect(response.status).toBe(503);
   expect(response.body).toEqual({ status: "error" });

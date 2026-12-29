@@ -1,2 +1,19 @@
-// Drizzle table definitions go here. The skeleton has no tables yet.
-export {};
+import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+
+export const employees = sqliteTable("employees", {
+  id: integer().primaryKey(),
+  // Always lowercase, so that uniqueness ignores letter case.
+  username: text().notNull().unique(),
+  passwordHash: text("password_hash").notNull(),
+  role: text({ enum: ["admin", "storekeeper"] }).notNull(),
+  active: integer({ mode: "boolean" }).notNull().default(true),
+});
+
+export const sessions = sqliteTable("sessions", {
+  // SHA-256 of the token. The token itself is only in the employee's cookie.
+  tokenHash: text("token_hash").primaryKey(),
+  employeeId: integer("employee_id")
+    .notNull()
+    .references(() => employees.id),
+  expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+});

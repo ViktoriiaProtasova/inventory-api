@@ -10,9 +10,9 @@ afterEach(() => {
 });
 
 it("returns 404 in the shared format for an unknown path", async () => {
-  const response = await request(createApp(createTestDatabase())).get(
-    "/missing",
-  );
+  const response = await request(
+    createApp(createTestDatabase(), { nodeEnv: "test" }),
+  ).get("/missing");
 
   expect(response.status).toBe(404);
   expect(response.body).toEqual({
@@ -21,7 +21,9 @@ it("returns 404 in the shared format for an unknown path", async () => {
 });
 
 it("returns 400 in the shared format for invalid JSON", async () => {
-  const response = await request(createApp(createTestDatabase()))
+  const response = await request(
+    createApp(createTestDatabase(), { nodeEnv: "test" }),
+  )
     .post("/missing")
     .set("Content-Type", "application/json")
     .send("{ invalid");
@@ -33,7 +35,9 @@ it("returns 400 in the shared format for invalid JSON", async () => {
 });
 
 it("keeps other client error statuses, such as 413", async () => {
-  const response = await request(createApp(createTestDatabase()))
+  const response = await request(
+    createApp(createTestDatabase(), { nodeEnv: "test" }),
+  )
     .post("/missing")
     .send({ value: "x".repeat(200 * 1024) });
 
