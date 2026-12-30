@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory management API for a small shop. Employees can log in, and admins can create, list and deactivate employees. There are no stock endpoints yet.
+Inventory management API for a small shop. Employees can log in, and admins can create, list and deactivate employees. Admins can create products, and every employee can view them. There are no stock endpoints yet.
 
 ## Requirements
 
@@ -154,6 +154,36 @@ There is no password change and no reactivation. If the password of an employee 
 
 If it is the password of the only admin, create a second admin, log in as the second one and deactivate the first.
 
+### Products
+
+Only an admin can create products. Both roles can view them.
+
+```bash
+curl -i http://127.0.0.1:3000/products \
+  -H 'Cookie: session=token from the login response' \
+  -H 'Content-Type: application/json' \
+  -d '{"sku":"ab-1","name":"Green tea","unit":"g"}'
+
+curl -i http://127.0.0.1:3000/products -H 'Cookie: session=token from the login response'
+
+curl -i http://127.0.0.1:3000/products/1 -H 'Cookie: session=token from the login response'
+```
+
+| Request                                          | Status | Body                                                     |
+| ------------------------------------------------ | ------ | -------------------------------------------------------- |
+| `POST /products`, valid values                   | 201    | `{"id":1,"sku":"AB-1","name":"Green tea","unit":"g"}`    |
+| `POST /products`, invalid JSON or values         | 400    | Error                                                    |
+| `POST /products`, session of a storekeeper       | 403    | Error                                                    |
+| `POST /products`, taken SKU                      | 409    | Error                                                    |
+| `GET /products`                                  | 200    | Array of all products sorted by `id`, in the same format |
+| `GET /products/:id`                              | 200    | One product, in the same format                          |
+| `GET /products/:id`, unknown or non-integer `id` | 404    | Error                                                    |
+| All, no or wrong session                         | 401    | Error                                                    |
+
+- `sku` has 1 to 32 characters: Latin letters, digits, `.`, `_` and `-`. It is stored in uppercase and is unique, so `ab-1` and `AB-1` are the same SKU.
+- `name` has 1 to 200 characters. Spaces at both ends are removed. Several products can have the same name.
+- `unit` is `pcs`, `g`, `ml` or `cm`.
+
 ### Errors
 
 All other errors that the application returns use one format:
@@ -170,8 +200,9 @@ Code is grouped by feature, and tests are next to the code they test.
 
 - `src/auth/`: login, logout, sessions, access rules and password hashing
 - `src/employees/`: creating, listing and deactivating employees, username and password rules, first admin script
+- `src/products/`: creating and viewing products
 - `src/health/`: health check
 - `src/db/`: database connection, schema and migration runner
-- `src/http/`: shared error handling
+- `src/http/`: shared error handling and `id` validation
 - `drizzle/`: generated migrations
 - `docs/adr/`: architecture decisions

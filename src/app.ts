@@ -6,6 +6,7 @@ import type { Database } from "./db/database.ts";
 import { createEmployeesRouter } from "./employees/employees-router.ts";
 import { createHealthRouter } from "./health/health-router.ts";
 import { handleError, handleNotFound } from "./http/errors.ts";
+import { createProductsRouter } from "./products/products-router.ts";
 
 export function createApp(
   db: Database,
@@ -27,6 +28,7 @@ export function createApp(
   app.use(express.json());
   app.use(createAuthRouter(db, authOptions));
   app.use(createEmployeesRouter(db));
+  app.use(createProductsRouter(db));
 
   // These two must stay last: they catch what the routes above did not handle.
   app.use(handleNotFound);

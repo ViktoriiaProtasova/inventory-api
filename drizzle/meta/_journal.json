@@ -8,6 +8,13 @@
       "when": 1798556438483,
       "tag": "0000_employees_and_sessions",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1798635975105,
+      "tag": "0001_products",
+      "breakpoints": true
     }
   ]
 }

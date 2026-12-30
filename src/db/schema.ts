@@ -17,3 +17,12 @@ export const sessions = sqliteTable("sessions", {
     .references(() => employees.id),
   expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
 });
+
+export const products = sqliteTable("products", {
+  // AUTOINCREMENT never gives the id of a deleted product to a new one.
+  id: integer().primaryKey({ autoIncrement: true }),
+  // Always uppercase, so that uniqueness ignores letter case.
+  sku: text().notNull().unique(),
+  name: text().notNull(),
+  unit: text({ enum: ["pcs", "g", "ml", "cm"] }).notNull(),
+});
