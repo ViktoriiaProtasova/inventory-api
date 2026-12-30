@@ -3,7 +3,10 @@ import type { Database } from "../db/database.ts";
 import { movements, products } from "../db/schema.ts";
 import { isActiveAdmin } from "../employees/employees.ts";
 
-type NewProduct = Pick<typeof products.$inferInsert, "sku" | "name" | "unit">;
+type NewProduct = Pick<
+  typeof products.$inferInsert,
+  "sku" | "name" | "unit" | "minimumStock"
+>;
 
 /** The stored part of a product in a response. */
 const storedColumns = {
@@ -11,9 +14,21 @@ const storedColumns = {
   sku: products.sku,
   name: products.name,
   unit: products.unit,
+  minimumStock: products.minimumStock,
 };
 
-/** Selects products in the format of a response, with their stock balances. */
+/** Adds `needsReorder`, which is never stored, to complete a response. */
+function withNeedsReorder<
+  T extends { minimumStock: number | null; stockBalance: number },
+>(product: T) {
+  const { minimumStock, stockBalance } = product;
+  return {
+    ...product,
+    needsReorder: minimumStock !== null && stockBalance < minimumStock,
+  };
+}
+
+/** Selects products with their stock balances. */
 function selectProducts(db: Pick<Database, "select">) {
   return db
     .select({
@@ -26,11 +41,12 @@ function selectProducts(db: Pick<Database, "select">) {
 }
 
 export function listProducts(db: Database) {
-  return selectProducts(db).orderBy(products.id).all();
+  return selectProducts(db).orderBy(products.id).all().map(withNeedsReorder);
 }
 
 export function findProduct(db: Pick<Database, "select">, id: number) {
-  return selectProducts(db).where(eq(products.id, id)).get();
+  const product = selectProducts(db).where(eq(products.id, id)).get();
+  return product && withNeedsReorder(product);
 }
 
 /** Checks whether a product other than `ownId` has the SKU. */
@@ -75,7 +91,9 @@ export function createProduct(
         .onConflictDoNothing({ target: products.sku })
         .returning(storedColumns)
         .all();
-      return created ? { ...created, stockBalance: 0 } : "sku-taken";
+      return created
+        ? withNeedsReorder({ ...created, stockBalance: 0 })
+        : "sku-taken";
     },
     { behavior: "immediate" },
   );
@@ -109,7 +127,7 @@ export function changeProduct(
       }
 
       tx.update(products).set(changes).where(eq(products.id, id)).run();
-      return { ...product, ...changes };
+      return withNeedsReorder({ ...product, ...changes });
     },
     { behavior: "immediate" },
   );

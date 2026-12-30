@@ -25,6 +25,8 @@ export const products = sqliteTable("products", {
   sku: text().notNull().unique(),
   name: text().notNull(),
   unit: text({ enum: ["pcs", "g", "ml", "cm"] }).notNull(),
+  // In the unit of the product. Null when no minimum is set.
+  minimumStock: integer("minimum_stock"),
 });
 
 /** Movements are never changed or deleted. */

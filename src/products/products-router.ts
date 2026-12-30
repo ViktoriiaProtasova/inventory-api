@@ -17,6 +17,8 @@ import {
 
 const units = products.unit.enumValues;
 
+const MINIMUM_STOCK_MESSAGE = "must be an integer of 1 or more, or null";
+
 const newProductSchema = z.object({
   sku: z
     .string("must be a string")
@@ -34,6 +36,12 @@ const newProductSchema = z.object({
       return length >= 1 && length <= 200;
     }, "must have 1 to 200 characters"),
   unit: z.enum(units, `must be one of: ${units.join(", ")}`),
+  // No default here: `partial` would keep it, and a change without this field
+  // would remove the minimum stock.
+  minimumStock: z
+    .int(MINIMUM_STOCK_MESSAGE)
+    .min(1, MINIMUM_STOCK_MESSAGE)
+    .nullish(),
 });
 
 const productChangesSchema = newProductSchema

@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory management API for a small shop. Employees can log in, and admins can create, list and deactivate employees. Admins can create, change and delete products and adjust stock balances. Every employee can view products with their stock balances, record receipts and write-offs, and view the history of movements.
+Inventory management API for a small shop. Employees can log in, and admins can create, list and deactivate employees. Admins can create, change and delete products and adjust stock balances. Every employee can view products with their stock balances, see which ones need reordering, record receipts and write-offs, and view the history of movements.
 
 ## Requirements
 
@@ -156,13 +156,13 @@ If it is the password of the only admin, create a second admin, log in as the se
 
 ### Products
 
-Only an admin can create, change and delete products. Both roles can view them with their stock balances. A product that has movements keeps its unit and cannot be deleted, so that history keeps its meaning.
+Only an admin can create, change and delete products. Both roles can view them with their stock balances and see which ones need reordering. A product that has movements keeps its unit and cannot be deleted, so that history keeps its meaning.
 
 ```bash
 curl -i http://127.0.0.1:3000/products \
   -H 'Cookie: session=token from the login response' \
   -H 'Content-Type: application/json' \
-  -d '{"sku":"ab-1","name":"Green tea","unit":"g"}'
+  -d '{"sku":"ab-1","name":"Green tea","unit":"g","minimumStock":100}'
 
 curl -i http://127.0.0.1:3000/products -H 'Cookie: session=token from the login response'
 
@@ -176,30 +176,32 @@ curl -i -X PATCH http://127.0.0.1:3000/products/1 \
 curl -i -X DELETE http://127.0.0.1:3000/products/1 -H 'Cookie: session=token from the login response'
 ```
 
-| Request                                                          | Status | Body                                                                   |
-| ---------------------------------------------------------------- | ------ | ---------------------------------------------------------------------- |
-| `POST /products`, valid values                                   | 201    | `{"id":1,"sku":"AB-1","name":"Green tea","unit":"g","stockBalance":0}` |
-| `POST /products`, invalid JSON or values                         | 400    | Error                                                                  |
-| `POST /products`, session of a storekeeper                       | 403    | Error                                                                  |
-| `POST /products`, taken SKU                                      | 409    | Error                                                                  |
-| `GET /products`                                                  | 200    | Array of all products sorted by `id`, in the same format               |
-| `GET /products/:id`                                              | 200    | One product, in the same format                                        |
-| `GET /products/:id`, unknown or non-integer `id`                 | 404    | Error                                                                  |
-| `PATCH /products/:id`, valid values                              | 200    | The changed product, in the same format                                |
-| `PATCH /products/:id`, invalid JSON or values, or no known field | 400    | Error                                                                  |
-| `PATCH /products/:id`, SKU taken by another product              | 409    | Error                                                                  |
-| `PATCH /products/:id`, different `unit`, product has movements   | 409    | Error                                                                  |
-| `DELETE /products/:id`, product without movements                | 204    | None                                                                   |
-| `DELETE /products/:id`, product has movements                    | 409    | Error                                                                  |
-| `PATCH` and `DELETE`, session of a storekeeper                   | 403    | Error                                                                  |
-| `PATCH` and `DELETE`, unknown or non-integer `id`                | 404    | Error                                                                  |
-| All, no or wrong session                                         | 401    | Error                                                                  |
+| Request                                                          | Status | Body                                                                                                          |
+| ---------------------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------- |
+| `POST /products`, valid values                                   | 201    | `{"id":1,"sku":"AB-1","name":"Green tea","unit":"g","minimumStock":100,"stockBalance":0,"needsReorder":true}` |
+| `POST /products`, invalid JSON or values                         | 400    | Error                                                                                                         |
+| `POST /products`, session of a storekeeper                       | 403    | Error                                                                                                         |
+| `POST /products`, taken SKU                                      | 409    | Error                                                                                                         |
+| `GET /products`                                                  | 200    | Array of all products sorted by `id`, in the same format                                                      |
+| `GET /products/:id`                                              | 200    | One product, in the same format                                                                               |
+| `GET /products/:id`, unknown or non-integer `id`                 | 404    | Error                                                                                                         |
+| `PATCH /products/:id`, valid values                              | 200    | The changed product, in the same format                                                                       |
+| `PATCH /products/:id`, invalid JSON or values, or no known field | 400    | Error                                                                                                         |
+| `PATCH /products/:id`, SKU taken by another product              | 409    | Error                                                                                                         |
+| `PATCH /products/:id`, different `unit`, product has movements   | 409    | Error                                                                                                         |
+| `DELETE /products/:id`, product without movements                | 204    | None                                                                                                          |
+| `DELETE /products/:id`, product has movements                    | 409    | Error                                                                                                         |
+| `PATCH` and `DELETE`, session of a storekeeper                   | 403    | Error                                                                                                         |
+| `PATCH` and `DELETE`, unknown or non-integer `id`                | 404    | Error                                                                                                         |
+| All, no or wrong session                                         | 401    | Error                                                                                                         |
 
 - `sku` has 1 to 32 characters: Latin letters, digits, `.`, `_` and `-`. It is stored in uppercase and is unique, so `ab-1` and `AB-1` are the same SKU.
 - `name` has 1 to 200 characters. Spaces at both ends are removed. Several products can have the same name.
 - `unit` is `pcs`, `g`, `ml` or `cm`.
+- `minimumStock` is an integer of 1 or more, or `null`. It is optional and is `null` when it is not sent on creation. `PATCH` with `"minimumStock":null` removes it.
 - `stockBalance` is the sum of the movements of the product. It is 0 for a product without movements.
-- `PATCH` accepts `sku`, `name` and `unit`, and changes only the fields that were sent. Sending the current SKU, in any letter case, or the current unit is allowed. If it returns an error, nothing changes, including the other fields sent.
+- `needsReorder` is `true` when `minimumStock` is set and `stockBalance` is lower than it. Otherwise, also when they are equal, it is `false`. The server calculates it, so a value sent in the body has no effect.
+- `PATCH` accepts `sku`, `name`, `unit` and `minimumStock`, and changes only the fields that were sent. Changing the unit does not convert `minimumStock`. Sending the current SKU, in any letter case, or the current unit is allowed. If it returns an error, nothing changes, including the other fields sent.
 - The SKU of a deleted product can be used again. Its `id` is never given to another product.
 
 ### Movements

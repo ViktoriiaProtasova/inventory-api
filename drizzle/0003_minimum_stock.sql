@@ -1,0 +1,1 @@
+ALTER TABLE `products` ADD `minimum_stock` integer;

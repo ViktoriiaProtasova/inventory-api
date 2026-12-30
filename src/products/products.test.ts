@@ -16,7 +16,9 @@ const GREEN_TEA = {
   sku: "AB-1",
   name: "Green tea",
   unit: "g",
+  minimumStock: null,
   stockBalance: 0,
+  needsReorder: false,
 };
 
 function createProduct(app: Express, cookie: string, body?: object) {
@@ -79,6 +81,32 @@ it.each([
   ["null as name", { ...VALID, name: null }, ["name"]],
   ["an unknown unit", { ...VALID, unit: "kg" }, ["unit"]],
   ["a unit in another case", { ...VALID, unit: "PCS" }, ["unit"]],
+  ["0 as minimum stock", { ...VALID, minimumStock: 0 }, ["minimumStock"]],
+  [
+    "a negative minimum stock",
+    { ...VALID, minimumStock: -1 },
+    ["minimumStock"],
+  ],
+  [
+    "a fractional minimum stock",
+    { ...VALID, minimumStock: 1.5 },
+    ["minimumStock"],
+  ],
+  [
+    "a minimum stock below 1",
+    { ...VALID, minimumStock: 0.5 },
+    ["minimumStock"],
+  ],
+  [
+    "a string as minimum stock",
+    { ...VALID, minimumStock: "5" },
+    ["minimumStock"],
+  ],
+  [
+    "a huge minimum stock",
+    { ...VALID, minimumStock: 2 ** 53 },
+    ["minimumStock"],
+  ],
 ])("returns 400 that names the fields for %s", async (_name, body, fields) => {
   const { app, cookie } = await createAppWithSession();
 
@@ -132,6 +160,22 @@ it.each([
 
   expect(response.status).toBe(201);
   expect(response.body).toEqual({ ...GREEN_TEA, ...expected });
+});
+
+it.each([
+  ["marks a new product with the lowest minimum stock", 1, true],
+  ["marks a new product with a high minimum stock", 10_000_000, true],
+  ["does not mark a new product with null as minimum stock", null, false],
+])("%s", async (_name, minimumStock, needsReorder) => {
+  const { app, cookie } = await createAppWithSession();
+  const expected = { ...GREEN_TEA, minimumStock, needsReorder };
+
+  const response = await createProduct(app, cookie, { ...VALID, minimumStock });
+
+  expect(response.status).toBe(201);
+  expect(response.body).toEqual(expected);
+  expect((await get(app, cookie, "/products")).body).toEqual([expected]);
+  expect((await get(app, cookie, "/products/1")).body).toEqual(expected);
 });
 
 it("returns 409 for a taken SKU in another letter case", async () => {
@@ -263,12 +307,20 @@ it.each([
 });
 
 it.each([
-  ["no body", undefined, "must have at least one of: sku, name, unit"],
-  ["an empty object", {}, "must have at least one of: sku, name, unit"],
+  [
+    "no body",
+    undefined,
+    "must have at least one of: sku, name, unit, minimumStock",
+  ],
+  [
+    "an empty object",
+    {},
+    "must have at least one of: sku, name, unit, minimumStock",
+  ],
   [
     "only unknown fields",
     { stockBalance: 5 },
-    "must have at least one of: sku, name, unit",
+    "must have at least one of: sku, name, unit, minimumStock",
   ],
   [
     "an invalid SKU next to a valid name",
@@ -278,6 +330,16 @@ it.each([
   ["a name of spaces", { name: "   " }, expect.stringMatching(/^name: /)],
   ["null as name", { name: null }, expect.stringMatching(/^name: /)],
   ["an unknown unit", { unit: "kg" }, expect.stringMatching(/^unit: /)],
+  [
+    "0 as minimum stock",
+    { minimumStock: 0 },
+    "minimumStock: must be an integer of 1 or more, or null",
+  ],
+  [
+    "a string as minimum stock",
+    { minimumStock: "5" },
+    "minimumStock: must be an integer of 1 or more, or null",
+  ],
 ])("returns 400 and changes nothing for %s", async (_name, body, message) => {
   const { app, cookie } = await createAppWithSession();
   await createProduct(app, cookie, VALID);
@@ -363,6 +425,89 @@ it("changes the SKU and name of a product with movements and keeps the history",
   const after = await get(app, cookie, "/products/1/movements");
   expect(after.body).toHaveLength(1);
   expect(after.body).toEqual(before.body);
+});
+
+it("marks a product only while its stock balance is below the minimum stock", async () => {
+  const { app, adminCookie, cookie } = await createAppWithStorekeeper();
+  await createProduct(app, adminCookie, { ...VALID, minimumStock: 10 });
+  const getNeedsReorder = async () => {
+    const one = await get(app, cookie, "/products/1");
+    const list = await get(app, cookie, "/products");
+    expect(list.body).toEqual([one.body]);
+    return one.body.needsReorder;
+  };
+
+  expect(await getNeedsReorder()).toBe(true);
+  await recordReceipt(app, cookie);
+  expect(await getNeedsReorder()).toBe(false);
+  const writeOff = await request(app)
+    .post("/products/1/write-offs")
+    .set("Cookie", cookie)
+    .send({ quantity: 1 });
+  expect(writeOff.status).toBe(201);
+  expect(await getNeedsReorder()).toBe(true);
+  await recordReceipt(app, cookie);
+  expect(await getNeedsReorder()).toBe(false);
+});
+
+it("recalculates needsReorder when the minimum stock changes", async () => {
+  const { app, cookie } = await createAppWithSession();
+  await createProduct(app, cookie, VALID);
+  await recordReceipt(app, cookie);
+
+  for (const [minimumStock, needsReorder] of [
+    [11, true],
+    [10, false],
+    [12, true],
+    [null, false],
+  ] as const) {
+    const expected = {
+      ...GREEN_TEA,
+      minimumStock,
+      stockBalance: 10,
+      needsReorder,
+    };
+
+    const response = await changeProduct(app, cookie, { minimumStock });
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual(expected);
+    expect((await get(app, cookie, "/products/1")).body).toEqual(expected);
+  }
+});
+
+it.each([
+  ["the name", { name: "Black tea" }],
+  ["the unit, without converting it", { unit: "pcs" }],
+])("keeps the minimum stock after a change of only %s", async (_name, body) => {
+  const { app, cookie } = await createAppWithSession();
+  await createProduct(app, cookie, { ...VALID, minimumStock: 5 });
+  const expected = {
+    ...GREEN_TEA,
+    ...body,
+    minimumStock: 5,
+    needsReorder: true,
+  };
+
+  const response = await changeProduct(app, cookie, body);
+
+  expect(response.status).toBe(200);
+  expect(response.body).toEqual(expected);
+  expect((await get(app, cookie, "/products/1")).body).toEqual(expected);
+});
+
+it("returns 400 for an empty change and keeps the minimum stock", async () => {
+  const { app, cookie } = await createAppWithSession();
+  await createProduct(app, cookie, { ...VALID, minimumStock: 5 });
+
+  const response = await changeProduct(app, cookie, {});
+
+  expect(response.status).toBe(400);
+  expect((await get(app, cookie, "/products/1")).body).toEqual({
+    ...GREEN_TEA,
+    minimumStock: 5,
+    needsReorder: true,
+  });
 });
 
 it("returns 409 for another unit of a product with movements, even at a stock balance of 0", async () => {
