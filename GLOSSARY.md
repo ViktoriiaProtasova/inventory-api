@@ -54,3 +54,4 @@ _Avoid_: Stock level, inventory, remainder
 
 **Minimum stock**:
 An optional limit set by an admin for a product. When the stock balance is lower than the minimum stock, the product is marked as needing reordering.
+_Avoid_: Reorder point, threshold, safety stock
