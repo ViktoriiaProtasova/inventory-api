@@ -1,28 +1,36 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import type { Database } from "../db/database.ts";
-import { products } from "../db/schema.ts";
+import { movements, products } from "../db/schema.ts";
 import { isActiveAdmin } from "../employees/employees.ts";
 
 type NewProduct = Pick<typeof products.$inferInsert, "sku" | "name" | "unit">;
 
-/** The columns that a response contains. */
-const publicColumns = {
+/** The stored part of a product in a response. */
+const storedColumns = {
   id: products.id,
   sku: products.sku,
   name: products.name,
   unit: products.unit,
 };
 
-export function listProducts(db: Database) {
-  return db.select(publicColumns).from(products).orderBy(products.id).all();
+/** Selects products in the format of a response, with their stock balances. */
+function selectProducts(db: Pick<Database, "select">) {
+  return db
+    .select({
+      ...storedColumns,
+      stockBalance: sql<number>`coalesce(sum(${movements.quantity}), 0)`,
+    })
+    .from(products)
+    .leftJoin(movements, eq(movements.productId, products.id))
+    .groupBy(products.id);
 }
 
-export function findProduct(db: Database, id: number) {
-  return db
-    .select(publicColumns)
-    .from(products)
-    .where(eq(products.id, id))
-    .get();
+export function listProducts(db: Database) {
+  return selectProducts(db).orderBy(products.id).all();
+}
+
+export function findProduct(db: Pick<Database, "select">, id: number) {
+  return selectProducts(db).where(eq(products.id, id)).get();
 }
 
 /**
@@ -45,9 +53,9 @@ export function createProduct(
         .insert(products)
         .values(newProduct)
         .onConflictDoNothing({ target: products.sku })
-        .returning(publicColumns)
+        .returning(storedColumns)
         .all();
-      return created ?? "sku-taken";
+      return created ? { ...created, stockBalance: 0 } : "sku-taken";
     },
     { behavior: "immediate" },
   );

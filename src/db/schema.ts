@@ -1,4 +1,4 @@
-import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 export const employees = sqliteTable("employees", {
   id: integer().primaryKey(),
@@ -26,3 +26,24 @@ export const products = sqliteTable("products", {
   name: text().notNull(),
   unit: text({ enum: ["pcs", "g", "ml", "cm"] }).notNull(),
 });
+
+/** Movements are never changed or deleted. */
+export const movements = sqliteTable(
+  "movements",
+  {
+    id: integer().primaryKey(),
+    productId: integer("product_id")
+      .notNull()
+      .references(() => products.id),
+    employeeId: integer("employee_id")
+      .notNull()
+      .references(() => employees.id),
+    type: text({ enum: ["receipt"] }).notNull(),
+    // Signed: the sum of the quantities is the stock balance.
+    quantity: integer().notNull(),
+    reason: text(),
+    // UTC in the format of `Date.prototype.toISOString`, so it sorts as text.
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [index("movements_product_id_index").on(table.productId)],
+);

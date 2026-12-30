@@ -51,6 +51,14 @@ export async function createStorekeeper(
   expect(response.status).toBe(201);
 }
 
+/** Creates the application with admin olena and storekeeper taras, logged in. */
+export async function createAppWithStorekeeper() {
+  const { db, app, cookie: adminCookie } = await createAppWithSession();
+  await createStorekeeper(app, adminCookie, "taras");
+  const { cookie } = await logIn(app, { username: "taras" });
+  return { db, app, adminCookie, cookie };
+}
+
 /** Creates admin petro through the API, logs in as them, returns the cookie. */
 export async function logInAsSecondAdmin(app: Express, cookie: string) {
   const response = await request(app)

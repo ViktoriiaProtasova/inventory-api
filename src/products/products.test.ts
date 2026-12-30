@@ -3,14 +3,19 @@ import request from "supertest";
 import { expect, it } from "vitest";
 import {
   createAppWithSession,
-  createStorekeeper,
-  logIn,
+  createAppWithStorekeeper,
   logInAsSecondAdmin,
 } from "../auth/test-login.ts";
 import { startRequest } from "../http/test-request.ts";
 
 const VALID = { sku: "ab-1", name: "Green tea", unit: "g" };
-const GREEN_TEA = { id: 1, sku: "AB-1", name: "Green tea", unit: "g" };
+const GREEN_TEA = {
+  id: 1,
+  sku: "AB-1",
+  name: "Green tea",
+  unit: "g",
+  stockBalance: 0,
+};
 
 function createProduct(app: Express, cookie: string, body?: object) {
   return request(app).post("/products").set("Cookie", cookie).send(body);
@@ -18,14 +23,6 @@ function createProduct(app: Express, cookie: string, body?: object) {
 
 function get(app: Express, cookie: string, path: string) {
   return request(app).get(path).set("Cookie", cookie);
-}
-
-/** Creates the application with admin olena and storekeeper taras, logged in. */
-async function createAppWithStorekeeper() {
-  const { db, app, cookie: adminCookie } = await createAppWithSession();
-  await createStorekeeper(app, adminCookie, "taras");
-  const { cookie } = await logIn(app, { username: "taras" });
-  return { db, app, adminCookie, cookie };
 }
 
 it("creates a product that both roles can see", async () => {

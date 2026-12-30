@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory management API for a small shop. Employees can log in, and admins can create, list and deactivate employees. Admins can create products, and every employee can view them. There are no stock endpoints yet.
+Inventory management API for a small shop. Employees can log in, and admins can create, list and deactivate employees. Admins can create products. Every employee can view products with their stock balances, record receipts and view the history of movements.
 
 ## Requirements
 
@@ -156,7 +156,7 @@ If it is the password of the only admin, create a second admin, log in as the se
 
 ### Products
 
-Only an admin can create products. Both roles can view them.
+Only an admin can create products. Both roles can view them with their stock balances.
 
 ```bash
 curl -i http://127.0.0.1:3000/products \
@@ -169,20 +169,47 @@ curl -i http://127.0.0.1:3000/products -H 'Cookie: session=token from the login 
 curl -i http://127.0.0.1:3000/products/1 -H 'Cookie: session=token from the login response'
 ```
 
-| Request                                          | Status | Body                                                     |
-| ------------------------------------------------ | ------ | -------------------------------------------------------- |
-| `POST /products`, valid values                   | 201    | `{"id":1,"sku":"AB-1","name":"Green tea","unit":"g"}`    |
-| `POST /products`, invalid JSON or values         | 400    | Error                                                    |
-| `POST /products`, session of a storekeeper       | 403    | Error                                                    |
-| `POST /products`, taken SKU                      | 409    | Error                                                    |
-| `GET /products`                                  | 200    | Array of all products sorted by `id`, in the same format |
-| `GET /products/:id`                              | 200    | One product, in the same format                          |
-| `GET /products/:id`, unknown or non-integer `id` | 404    | Error                                                    |
-| All, no or wrong session                         | 401    | Error                                                    |
+| Request                                          | Status | Body                                                                   |
+| ------------------------------------------------ | ------ | ---------------------------------------------------------------------- |
+| `POST /products`, valid values                   | 201    | `{"id":1,"sku":"AB-1","name":"Green tea","unit":"g","stockBalance":0}` |
+| `POST /products`, invalid JSON or values         | 400    | Error                                                                  |
+| `POST /products`, session of a storekeeper       | 403    | Error                                                                  |
+| `POST /products`, taken SKU                      | 409    | Error                                                                  |
+| `GET /products`                                  | 200    | Array of all products sorted by `id`, in the same format               |
+| `GET /products/:id`                              | 200    | One product, in the same format                                        |
+| `GET /products/:id`, unknown or non-integer `id` | 404    | Error                                                                  |
+| All, no or wrong session                         | 401    | Error                                                                  |
 
 - `sku` has 1 to 32 characters: Latin letters, digits, `.`, `_` and `-`. It is stored in uppercase and is unique, so `ab-1` and `AB-1` are the same SKU.
 - `name` has 1 to 200 characters. Spaces at both ends are removed. Several products can have the same name.
 - `unit` is `pcs`, `g`, `ml` or `cm`.
+- `stockBalance` is the sum of the movements of the product. It is 0 for a product without movements.
+
+### Movements
+
+Both roles can use these endpoints. A receipt adds goods to the stock balance of a product. Movements are permanent: no endpoint changes or deletes them.
+
+```bash
+curl -i http://127.0.0.1:3000/products/1/receipts \
+  -H 'Cookie: session=token from the login response' \
+  -H 'Content-Type: application/json' \
+  -d '{"quantity":10,"reason":"Supplier"}'
+
+curl -i http://127.0.0.1:3000/products/1/movements -H 'Cookie: session=token from the login response'
+```
+
+| Request                                               | Status | Body                                                                                                                                                      |
+| ----------------------------------------------------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /products/:id/receipts`, valid values           | 201    | `{"id":1,"productId":1,"type":"receipt","quantity":10,"reason":"Supplier","createdAt":"2026-12-30T10:15:00.000Z","employee":{"id":2,"username":"taras"}}` |
+| `POST /products/:id/receipts`, invalid JSON or values | 400    | Error                                                                                                                                                     |
+| `GET /products/:id/movements`                         | 200    | Array of all movements of the product, newest first, in the same format                                                                                   |
+| Both, unknown or non-integer `id`                     | 404    | Error                                                                                                                                                     |
+| Both, no or wrong session                             | 401    | Error                                                                                                                                                     |
+
+- `quantity` is an integer from 1 to 1,000,000.
+- `reason` is optional and has at most 500 characters. Spaces at both ends are removed. An empty reason is stored as `null`.
+- `createdAt` is set by the server, in UTC.
+- `employee` is the author: the employee of the session. An author sent in the body has no effect.
 
 ### Errors
 
@@ -200,7 +227,8 @@ Code is grouped by feature, and tests are next to the code they test.
 
 - `src/auth/`: login, logout, sessions, access rules and password hashing
 - `src/employees/`: creating, listing and deactivating employees, username and password rules, first admin script
-- `src/products/`: creating and viewing products
+- `src/products/`: creating products and viewing them with their stock balances
+- `src/movements/`: recording receipts and viewing the history of movements
 - `src/health/`: health check
 - `src/db/`: database connection, schema and migration runner
 - `src/http/`: shared error handling and `id` validation

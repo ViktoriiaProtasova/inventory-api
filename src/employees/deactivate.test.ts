@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { verifyPassword } from "../auth/password.ts";
 import {
   createAppWithSession,
+  createAppWithStorekeeper,
   createStorekeeper,
   getMeStatus,
   logIn,
@@ -30,14 +31,6 @@ function deactivate(app: Express, cookie: string, id: number | string) {
 async function listEmployees(app: Express, cookie: string) {
   const response = await request(app).get("/employees").set("Cookie", cookie);
   return response.body;
-}
-
-/** Creates the application with admin olena and storekeeper taras, logged in. */
-async function createAppWithStorekeeper() {
-  const { app, cookie: adminCookie } = await createAppWithSession();
-  await createStorekeeper(app, adminCookie, "taras");
-  const { cookie } = await logIn(app, { username: "taras" });
-  return { app, adminCookie, cookie };
 }
 
 it("ends all sessions of the employee but keeps them on record", async () => {

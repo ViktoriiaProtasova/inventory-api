@@ -82,6 +82,18 @@ export function deactivateEmployee(
 }
 
 /**
+ * Finds an acting employee if they are still active. Call it in the same
+ * "immediate" transaction as the change that it protects.
+ */
+export function findActiveEmployee(db: Pick<Database, "select">, id: number) {
+  return db
+    .select(publicColumns)
+    .from(employees)
+    .where(and(eq(employees.id, id), eq(employees.active, true)))
+    .get();
+}
+
+/**
  * Checks that an acting employee is still an active admin. Call it in the same
  * "immediate" transaction as the change that it protects.
  */
@@ -89,16 +101,5 @@ export function isActiveAdmin(
   db: Pick<Database, "select">,
   id: number,
 ): boolean {
-  const admin = db
-    .select({ id: employees.id })
-    .from(employees)
-    .where(
-      and(
-        eq(employees.id, id),
-        eq(employees.role, "admin"),
-        eq(employees.active, true),
-      ),
-    )
-    .get();
-  return admin !== undefined;
+  return findActiveEmployee(db, id)?.role === "admin";
 }
