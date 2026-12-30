@@ -38,7 +38,7 @@ export const movements = sqliteTable(
     employeeId: integer("employee_id")
       .notNull()
       .references(() => employees.id),
-    type: text({ enum: ["receipt", "write-off"] }).notNull(),
+    type: text({ enum: ["receipt", "write-off", "adjustment"] }).notNull(),
     // Signed: the sum of the quantities is the stock balance.
     quantity: integer().notNull(),
     reason: text(),

@@ -6,7 +6,7 @@ import { findProduct } from "../products/products.ts";
 
 type Movement = typeof movements.$inferSelect;
 
-/** What an employee enters: the quantity is positive for every type. */
+/** What an employee enters: only an adjustment can have a negative quantity. */
 type NewMovement = Pick<Movement, "productId" | "quantity" | "reason">;
 
 /** The columns of a movement itself that a response contains. */
@@ -55,6 +55,18 @@ export function recordWriteOff(
   });
 }
 
+/** Records an adjustment. See `recordMovement` for the result. */
+export function recordAdjustment(
+  db: Database,
+  actingEmployeeId: number,
+  adjustment: NewMovement,
+) {
+  return recordMovement(db, actingEmployeeId, {
+    ...adjustment,
+    type: "adjustment",
+  });
+}
+
 /**
  * Records a movement with a signed quantity on behalf of `actingEmployeeId`.
  *
@@ -71,12 +83,15 @@ function recordMovement(
   }: Pick<Movement, "productId" | "type" | "quantity" | "reason">,
 ) {
   // "immediate" takes the write lock before the checks, so that no other
-  // process can deactivate the acting employee or change the stock balance
-  // before the insert.
+  // process can deactivate the acting employee, change their role or change the
+  // stock balance before the insert.
   return db.transaction(
     (tx) => {
       const employee = findActiveEmployee(tx, actingEmployeeId);
       if (!employee) return "not-active";
+      if (type === "adjustment" && employee.role !== "admin") {
+        return "not-active-admin";
+      }
 
       const product = findProduct(tx, productId);
       if (!product) return "product-not-found";

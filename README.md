@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory management API for a small shop. Employees can log in, and admins can create, list and deactivate employees. Admins can create products. Every employee can view products with their stock balances, record receipts and write-offs, and view the history of movements.
+Inventory management API for a small shop. Employees can log in, and admins can create, list and deactivate employees. Admins can create products and adjust stock balances. Every employee can view products with their stock balances, record receipts and write-offs, and view the history of movements.
 
 ## Requirements
 
@@ -187,7 +187,7 @@ curl -i http://127.0.0.1:3000/products/1 -H 'Cookie: session=token from the logi
 
 ### Movements
 
-Both roles can use these endpoints. A receipt adds goods to the stock balance of a product, and a write-off takes them off. The stock balance never becomes negative. Movements are permanent: no endpoint changes or deletes them.
+Both roles can record receipts and write-offs and view the history. Only an admin can record adjustments. A receipt adds goods to the stock balance of a product, and a write-off takes them off. An adjustment corrects a mistake, up or down, and the original movement stays in the history. The stock balance never becomes negative. Movements are permanent: no endpoint changes or deletes them.
 
 ```bash
 curl -i http://127.0.0.1:3000/products/1/receipts \
@@ -200,23 +200,33 @@ curl -i http://127.0.0.1:3000/products/1/write-offs \
   -H 'Content-Type: application/json' \
   -d '{"quantity":4,"reason":"Damaged"}'
 
+curl -i http://127.0.0.1:3000/products/1/adjustments \
+  -H 'Cookie: session=token from the login response' \
+  -H 'Content-Type: application/json' \
+  -d '{"quantity":-2,"reason":"Counted again"}'
+
 curl -i http://127.0.0.1:3000/products/1/movements -H 'Cookie: session=token from the login response'
 ```
 
-| Request                                                      | Status | Body                                                                                                                                                       |
-| ------------------------------------------------------------ | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST /products/:id/receipts`, valid values                  | 201    | `{"id":1,"productId":1,"type":"receipt","quantity":10,"reason":"Supplier","createdAt":"2026-12-30T10:15:00.000Z","employee":{"id":2,"username":"taras"}}`  |
-| `POST /products/:id/receipts`, invalid JSON or values        | 400    | Error                                                                                                                                                      |
-| `POST /products/:id/write-offs`, valid values                | 201    | `{"id":2,"productId":1,"type":"write-off","quantity":-4,"reason":"Damaged","createdAt":"2026-12-30T10:20:00.000Z","employee":{"id":2,"username":"taras"}}` |
-| `POST /products/:id/write-offs`, invalid JSON or values      | 400    | Error                                                                                                                                                      |
-| `POST /products/:id/write-offs`, more than the stock balance | 409    | Error                                                                                                                                                      |
-| `GET /products/:id/movements`                                | 200    | Array of all movements of the product, newest first, in the same format                                                                                    |
-| All, unknown or non-integer `id`                             | 404    | Error                                                                                                                                                      |
-| All, no or wrong session                                     | 401    | Error                                                                                                                                                      |
+| Request                                                      | Status | Body                                                                                                                                                              |
+| ------------------------------------------------------------ | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /products/:id/receipts`, valid values                  | 201    | `{"id":1,"productId":1,"type":"receipt","quantity":10,"reason":"Supplier","createdAt":"2026-12-30T10:15:00.000Z","employee":{"id":2,"username":"taras"}}`         |
+| `POST /products/:id/receipts`, invalid JSON or values        | 400    | Error                                                                                                                                                             |
+| `POST /products/:id/write-offs`, valid values                | 201    | `{"id":2,"productId":1,"type":"write-off","quantity":-4,"reason":"Damaged","createdAt":"2026-12-30T10:20:00.000Z","employee":{"id":2,"username":"taras"}}`        |
+| `POST /products/:id/write-offs`, invalid JSON or values      | 400    | Error                                                                                                                                                             |
+| `POST /products/:id/write-offs`, more than the stock balance | 409    | Error                                                                                                                                                             |
+| `POST /products/:id/adjustments`, valid values               | 201    | `{"id":3,"productId":1,"type":"adjustment","quantity":-2,"reason":"Counted again","createdAt":"2026-12-30T10:25:00.000Z","employee":{"id":1,"username":"admin"}}` |
+| `POST /products/:id/adjustments`, invalid JSON or values     | 400    | Error                                                                                                                                                             |
+| `POST /products/:id/adjustments`, session of a storekeeper   | 403    | Error                                                                                                                                                             |
+| `POST /products/:id/adjustments`, below a stock balance of 0 | 409    | Error                                                                                                                                                             |
+| `GET /products/:id/movements`                                | 200    | Array of all movements of the product, newest first, in the same format                                                                                           |
+| All, unknown or non-integer `id`                             | 404    | Error                                                                                                                                                             |
+| All, no or wrong session                                     | 401    | Error                                                                                                                                                             |
 
-- `quantity` in a request is an integer from 1 to 1,000,000. In a response, it is negative for a write-off, so the sum of the quantities is the stock balance.
-- The 409 error for a write-off names the current stock balance, and nothing is recorded.
-- `reason` is optional and has at most 500 characters. Spaces at both ends are removed. An empty reason is stored as `null`.
+- `quantity` in a request for a receipt or a write-off is an integer from 1 to 1,000,000. For an adjustment, it is an integer from -1,000,000 to 1,000,000, except 0.
+- `quantity` in a response is negative for a write-off and keeps its sign for an adjustment, so the sum of the quantities is the stock balance.
+- The 409 error names the current stock balance, and nothing is recorded.
+- `reason` has at most 500 characters. Spaces at both ends are removed. It is optional for a receipt and a write-off, where an empty reason is stored as `null`. It is required for an adjustment and must not be empty.
 - `createdAt` is set by the server, in UTC.
 - `employee` is the author: the employee of the session. An author sent in the body has no effect.
 
@@ -237,7 +247,7 @@ Code is grouped by feature, and tests are next to the code they test.
 - `src/auth/`: login, logout, sessions, access rules and password hashing
 - `src/employees/`: creating, listing and deactivating employees, username and password rules, first admin script
 - `src/products/`: creating products and viewing them with their stock balances
-- `src/movements/`: recording receipts and write-offs, and viewing the history of movements
+- `src/movements/`: recording receipts, write-offs and adjustments, and viewing the history of movements
 - `src/health/`: health check
 - `src/db/`: database connection, schema and migration runner
 - `src/http/`: shared error handling and `id` validation

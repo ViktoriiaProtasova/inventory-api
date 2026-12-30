@@ -1,7 +1,12 @@
+import { eq } from "drizzle-orm";
 import type { Express } from "express";
 import request from "supertest";
 import { afterEach, expect, it, vi } from "vitest";
-import { createAppWithStorekeeper } from "../auth/test-login.ts";
+import {
+  createAppWithStorekeeper,
+  logInAsSecondAdmin,
+} from "../auth/test-login.ts";
+import { employees } from "../db/schema.ts";
 import { startRequest } from "../http/test-request.ts";
 
 afterEach(() => {
@@ -35,6 +40,18 @@ function recordWriteOff(
 ) {
   return request(app)
     .post(`/products/${id}/write-offs`)
+    .set("Cookie", cookie)
+    .send(body);
+}
+
+function recordAdjustment(
+  app: Express,
+  cookie: string,
+  body?: object,
+  id: number | string = 1,
+) {
+  return request(app)
+    .post(`/products/${id}/adjustments`)
     .set("Cookie", cookie)
     .send(body);
 }
@@ -158,6 +175,44 @@ it("returns 409 that names the stock balance for a too large write-off", async (
   expect(history.body).toMatchObject([{ type: "receipt", quantity: 10 }]);
 });
 
+it("lets an admin adjust the stock balance up and down", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(NOW) });
+  const { app, adminCookie, cookie } = await createAppWithProduct();
+  await recordReceipt(app, cookie, { quantity: 10 });
+  await recordWriteOff(app, cookie, { quantity: 3 });
+
+  const down = await recordAdjustment(app, adminCookie, {
+    quantity: -2,
+    reason: "Counted again",
+  });
+  const up = await recordAdjustment(app, adminCookie, {
+    quantity: 4,
+    reason: "Found on a shelf",
+  });
+
+  expect(down.status).toBe(201);
+  expect(down.body).toEqual({
+    id: 3,
+    productId: 1,
+    type: "adjustment",
+    quantity: -2,
+    reason: "Counted again",
+    createdAt: NOW,
+    employee: { id: 1, username: "olena" },
+  });
+  expect(up.status).toBe(201);
+  expect(up.body).toMatchObject({ id: 4, type: "adjustment", quantity: 4 });
+  const product = await get(app, cookie, "/products/1");
+  expect(product.body.stockBalance).toBe(9);
+  const history = await get(app, cookie, "/products/1/movements");
+  expect(history.body).toMatchObject([
+    { type: "adjustment", quantity: 4 },
+    { type: "adjustment", quantity: -2 },
+    { type: "write-off", quantity: -3 },
+    { type: "receipt", quantity: 10 },
+  ]);
+});
+
 it.each([
   ["no body", undefined, ["quantity"]],
   ["a zero quantity", { quantity: 0 }, ["quantity"]],
@@ -217,6 +272,106 @@ it.each([
     ...expected,
     quantity: -body.quantity,
   });
+});
+
+it.each([
+  ["no body", undefined, ["quantity", "reason"]],
+  ["a zero quantity", { quantity: 0, reason: "x" }, ["quantity"]],
+  ["a too large quantity", { quantity: 1_000_001, reason: "x" }, ["quantity"]],
+  ["a too small quantity", { quantity: -1_000_001, reason: "x" }, ["quantity"]],
+  ["a fractional quantity", { quantity: -0.5, reason: "x" }, ["quantity"]],
+  ["a quantity as text", { quantity: "-2", reason: "x" }, ["quantity"]],
+  ["no reason", { quantity: -2 }, ["reason"]],
+  ["null as reason", { quantity: -2, reason: null }, ["reason"]],
+  ["an empty reason", { quantity: -2, reason: "" }, ["reason"]],
+  ["a reason of spaces", { quantity: -2, reason: "   " }, ["reason"]],
+  ["a long reason", { quantity: -2, reason: "x".repeat(501) }, ["reason"]],
+])("returns 400 for an adjustment with %s", async (_name, body, fields) => {
+  const { app, adminCookie } = await createAppWithProduct();
+  // Enough stock for the lowest quantity, so that only validation refuses it.
+  await recordReceipt(app, adminCookie, { quantity: 1_000_000 });
+  await recordReceipt(app, adminCookie, { quantity: 1_000_000 });
+
+  const response = await recordAdjustment(app, adminCookie, body);
+
+  expect(response.status).toBe(400);
+  expect(response.body).toEqual({
+    error: { code: "BAD_REQUEST", message: expect.any(String) },
+  });
+  const problems: string[] = response.body.error.message.split("; ");
+  expect(problems.map((problem) => problem.split(":")[0])).toEqual(fields);
+  const history = await get(app, adminCookie, "/products/1/movements");
+  expect(history.body).toHaveLength(2);
+});
+
+it.each([
+  ["the smallest increase", 1, "x", "x"],
+  ["the smallest decrease", -1, "x", "x"],
+  ["the largest quantity", 1_000_000, "x", "x"],
+  ["the lowest quantity", -1_000_000, "x", "x"],
+  [
+    "the longest reason with spaces around it",
+    1,
+    `  ${"🍵".repeat(500)}  `,
+    "🍵".repeat(500),
+  ],
+])("accepts an adjustment with %s", async (_name, quantity, reason, stored) => {
+  const { app, adminCookie } = await createAppWithProduct();
+  await recordReceipt(app, adminCookie, { quantity: 1_000_000 });
+
+  const response = await recordAdjustment(app, adminCookie, {
+    quantity,
+    reason,
+  });
+
+  expect(response.status).toBe(201);
+  expect(response.body).toMatchObject({ quantity, reason: stored });
+});
+
+it("lets an adjustment take the whole stock balance but not more", async () => {
+  const { app, adminCookie } = await createAppWithProduct();
+  await recordReceipt(app, adminCookie, { quantity: 10 });
+
+  const tooLarge = await recordAdjustment(app, adminCookie, {
+    quantity: -11,
+    reason: "Counted again",
+  });
+
+  expect(tooLarge.status).toBe(409);
+  expect(tooLarge.body).toEqual({
+    error: {
+      code: "CONFLICT",
+      message: "Not enough in stock: the stock balance is 10",
+    },
+  });
+  const history = await get(app, adminCookie, "/products/1/movements");
+  expect(history.body).toMatchObject([{ type: "receipt", quantity: 10 }]);
+
+  const whole = await recordAdjustment(app, adminCookie, {
+    quantity: -10,
+    reason: "Counted again",
+  });
+
+  expect(whole.status).toBe(201);
+  const product = await get(app, adminCookie, "/products/1");
+  expect(product.body.stockBalance).toBe(0);
+});
+
+it("returns 403 for an adjustment by a storekeeper and records nothing", async () => {
+  const { app, cookie } = await createAppWithProduct();
+  await recordReceipt(app, cookie, { quantity: 10 });
+
+  const response = await recordAdjustment(app, cookie, {
+    quantity: -2,
+    reason: "Counted again",
+  });
+
+  expect(response.status).toBe(403);
+  expect(response.body).toEqual({
+    error: { code: "FORBIDDEN", message: "Only an admin can do this" },
+  });
+  const history = await get(app, cookie, "/products/1/movements");
+  expect(history.body).toMatchObject([{ id: 1, quantity: 10 }]);
 });
 
 it("shows the movements of one product to both roles, newest first", async () => {
@@ -302,13 +457,19 @@ it("keeps the author of movements after they are deactivated", async () => {
 it.each(["2", "0", "-1", "1.0", "1abc", "0x1", "%201", "9".repeat(30)])(
   "returns 404 for the product id %s",
   async (id) => {
-    const { app, cookie } = await createAppWithProduct();
+    const { app, adminCookie, cookie } = await createAppWithProduct();
 
     const receipt = await recordReceipt(app, cookie, { quantity: 1 }, id);
     const writeOff = await recordWriteOff(app, cookie, { quantity: 1 }, id);
+    const adjustment = await recordAdjustment(
+      app,
+      adminCookie,
+      { quantity: 1, reason: "Counted again" },
+      id,
+    );
     const history = await get(app, cookie, `/products/${id}/movements`);
 
-    for (const response of [receipt, writeOff, history]) {
+    for (const response of [receipt, writeOff, adjustment, history]) {
       expect(response.status).toBe(404);
       expect(response.body).toEqual({
         error: { code: "NOT_FOUND", message: "Product not found" },
@@ -323,10 +484,15 @@ it("returns 401 without a session and records nothing", async () => {
 
   const receipt = await recordReceipt(app, "", { quantity: 1 });
   const writeOff = await recordWriteOff(app, "", { quantity: 1 });
+  const adjustment = await recordAdjustment(app, "", {
+    quantity: 1,
+    reason: "Counted again",
+  });
   const history = await get(app, "", "/products/1/movements");
 
   expect(receipt.status).toBe(401);
   expect(writeOff.status).toBe(401);
+  expect(adjustment.status).toBe(401);
   expect(history.status).toBe(401);
   const recorded = await get(app, cookie, "/products/1/movements");
   expect(recorded.body).toMatchObject([{ id: 1, quantity: 10 }]);
@@ -351,6 +517,48 @@ it.each(["receipts", "write-offs"])(
     expect(history.body).toMatchObject([{ id: 1, quantity: 10 }]);
   },
 );
+
+it("records no adjustment for an admin deactivated during the request", async () => {
+  const { app, adminCookie } = await createAppWithProduct();
+  const petroCookie = await logInAsSecondAdmin(app, adminCookie);
+  await recordReceipt(app, adminCookie, { quantity: 10 });
+  const adjustment = await startRequest(
+    app,
+    "/products/1/adjustments",
+    petroCookie,
+    { quantity: -2, reason: "Counted again" },
+  );
+  const deactivation = await request(app)
+    .post("/employees/3/deactivate")
+    .set("Cookie", adminCookie);
+  expect(deactivation.status).toBe(204);
+
+  expect(await adjustment.finish()).toBe(401);
+
+  const history = await get(app, adminCookie, "/products/1/movements");
+  expect(history.body).toMatchObject([{ id: 1, quantity: 10 }]);
+});
+
+it("records no adjustment for an admin who loses the role during the request", async () => {
+  const { db, app, adminCookie } = await createAppWithProduct();
+  await recordReceipt(app, adminCookie, { quantity: 10 });
+  const adjustment = await startRequest(
+    app,
+    "/products/1/adjustments",
+    adminCookie,
+    { quantity: -2, reason: "Counted again" },
+  );
+  // No endpoint changes a role, so the test does it in the database.
+  db.update(employees)
+    .set({ role: "storekeeper" })
+    .where(eq(employees.id, 1))
+    .run();
+
+  expect(await adjustment.finish()).toBe(401);
+
+  const history = await get(app, adminCookie, "/products/1/movements");
+  expect(history.body).toMatchObject([{ id: 1, quantity: 10 }]);
+});
 
 it("lets only one of two simultaneous write-offs take the last stock", async () => {
   const { app, adminCookie, cookie } = await createAppWithProduct();
