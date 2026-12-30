@@ -51,3 +51,6 @@ _Avoid_: Correction, edit, inventory count
 **Stock balance**:
 The quantity of a product that is in the warehouse now: the sum of all its movements. It is never negative.
 _Avoid_: Stock level, inventory, remainder
+
+**Minimum stock**:
+An optional limit set by an admin for a product. When the stock balance is lower than the minimum stock, the product is marked as needing reordering.
