@@ -4,10 +4,10 @@ import { employees, movements } from "../db/schema.ts";
 import { findActiveEmployee } from "../employees/employees.ts";
 import { findProduct } from "../products/products.ts";
 
-type NewReceipt = Pick<
-  typeof movements.$inferSelect,
-  "productId" | "quantity" | "reason"
->;
+type Movement = typeof movements.$inferSelect;
+
+/** What an employee enters: the quantity is positive for every type. */
+type NewMovement = Pick<Movement, "productId" | "quantity" | "reason">;
 
 /** The columns of a movement itself that a response contains. */
 const publicColumns = {
@@ -33,31 +33,65 @@ export function listMovements(db: Database, productId: number) {
     .all();
 }
 
-/**
- * Records a receipt on behalf of `actingEmployeeId`.
- *
- * @returns the new movement, or the reason why nothing was recorded.
- */
+/** Records a receipt. See `recordMovement` for the result. */
 export function recordReceipt(
   db: Database,
   actingEmployeeId: number,
-  { productId, quantity, reason }: NewReceipt,
+  receipt: NewMovement,
+) {
+  return recordMovement(db, actingEmployeeId, { ...receipt, type: "receipt" });
+}
+
+/** Records a write-off. See `recordMovement` for the result. */
+export function recordWriteOff(
+  db: Database,
+  actingEmployeeId: number,
+  writeOff: NewMovement,
+) {
+  return recordMovement(db, actingEmployeeId, {
+    ...writeOff,
+    type: "write-off",
+    quantity: -writeOff.quantity,
+  });
+}
+
+/**
+ * Records a movement with a signed quantity on behalf of `actingEmployeeId`.
+ *
+ * @returns the new movement, or the reason why nothing was recorded.
+ */
+function recordMovement(
+  db: Database,
+  actingEmployeeId: number,
+  {
+    productId,
+    type,
+    quantity,
+    reason,
+  }: Pick<Movement, "productId" | "type" | "quantity" | "reason">,
 ) {
   // "immediate" takes the write lock before the checks, so that no other
-  // process can deactivate the acting employee before the insert.
+  // process can deactivate the acting employee or change the stock balance
+  // before the insert.
   return db.transaction(
     (tx) => {
       const employee = findActiveEmployee(tx, actingEmployeeId);
       if (!employee) return "not-active";
 
-      if (!findProduct(tx, productId)) return "product-not-found";
+      const product = findProduct(tx, productId);
+      if (!product) return "product-not-found";
+
+      const { stockBalance } = product;
+      if (stockBalance + quantity < 0) {
+        return { problem: "not-enough-stock" as const, stockBalance };
+      }
 
       const movement = tx
         .insert(movements)
         .values({
           productId,
           employeeId: employee.id,
-          type: "receipt",
+          type,
           quantity,
           reason,
           createdAt: new Date().toISOString(),

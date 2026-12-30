@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { type Request, type Response, Router } from "express";
 import { z } from "zod";
 import { getCurrentEmployee } from "../auth/require-session.ts";
 import type { Database } from "../db/database.ts";
@@ -6,11 +6,12 @@ import { describeProblems } from "../describe-problems.ts";
 import { sendError } from "../http/errors.ts";
 import { idSchema } from "../http/id-schema.ts";
 import { findProduct } from "../products/products.ts";
-import { listMovements, recordReceipt } from "./movements.ts";
+import { listMovements, recordReceipt, recordWriteOff } from "./movements.ts";
 
 const INVALID_QUANTITY = "must be an integer from 1 to 1,000,000";
 
-const newReceiptSchema = z.object({
+/** The body of a new receipt or write-off. */
+const newMovementSchema = z.object({
   quantity: z
     .number(INVALID_QUANTITY)
     .refine(
@@ -43,19 +44,24 @@ export function createMovementsRouter(db: Database): Router {
     res.json(listMovements(db, id.data));
   });
 
-  router.post("/products/:id/receipts", (req, res) => {
+  /** Handles a request that records a receipt or a write-off. */
+  function handleNewMovement(
+    req: Request<{ id: string }>,
+    res: Response,
+    record: typeof recordReceipt,
+  ) {
     const id = idSchema.safeParse(req.params.id);
     if (!id.success) {
       sendError(res, 404, "Product not found");
       return;
     }
-    const body = newReceiptSchema.safeParse(req.body ?? {});
+    const body = newMovementSchema.safeParse(req.body ?? {});
     if (!body.success) {
       sendError(res, 400, describeProblems(body.error).join("; "));
       return;
     }
 
-    const result = recordReceipt(db, getCurrentEmployee(res).id, {
+    const result = record(db, getCurrentEmployee(res).id, {
       productId: id.data,
       ...body.data,
     });
@@ -67,7 +73,24 @@ export function createMovementsRouter(db: Database): Router {
       sendError(res, 404, "Product not found");
       return;
     }
+    if ("problem" in result) {
+      const { stockBalance } = result;
+      sendError(
+        res,
+        409,
+        `Not enough in stock: the stock balance is ${stockBalance}`,
+      );
+      return;
+    }
     res.status(201).json(result);
+  }
+
+  router.post("/products/:id/receipts", (req, res) => {
+    handleNewMovement(req, res, recordReceipt);
+  });
+
+  router.post("/products/:id/write-offs", (req, res) => {
+    handleNewMovement(req, res, recordWriteOff);
   });
 
   return router;

@@ -27,6 +27,18 @@ function recordReceipt(
     .send(body);
 }
 
+function recordWriteOff(
+  app: Express,
+  cookie: string,
+  body?: object,
+  id: number | string = 1,
+) {
+  return request(app)
+    .post(`/products/${id}/write-offs`)
+    .set("Cookie", cookie)
+    .send(body);
+}
+
 async function createProduct(app: Express, cookie: string, sku: string) {
   const response = await request(app)
     .post("/products")
@@ -86,6 +98,66 @@ it("adds receipts of both roles to the stock balance", async () => {
   ]);
 });
 
+it("takes write-offs of both roles off the stock balance, down to 0", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(NOW) });
+  const { app, adminCookie, cookie } = await createAppWithProduct();
+  await recordReceipt(app, cookie, { quantity: 10 });
+
+  const byStorekeeper = await recordWriteOff(app, cookie, {
+    quantity: 4,
+    reason: "Damaged",
+  });
+  const byAdmin = await recordWriteOff(app, adminCookie, { quantity: 6 });
+
+  expect(byStorekeeper.status).toBe(201);
+  expect(byStorekeeper.body).toEqual({
+    id: 2,
+    productId: 1,
+    type: "write-off",
+    quantity: -4,
+    reason: "Damaged",
+    createdAt: NOW,
+    employee: TARAS,
+  });
+  expect(byAdmin.status).toBe(201);
+  expect(byAdmin.body).toMatchObject({
+    id: 3,
+    quantity: -6,
+    reason: null,
+    employee: { id: 1, username: "olena" },
+  });
+  const product = await get(app, cookie, "/products/1");
+  expect(product.body.stockBalance).toBe(0);
+  const history = await get(app, cookie, "/products/1/movements");
+  expect(history.body).toMatchObject([
+    { type: "write-off", quantity: -6 },
+    { type: "write-off", quantity: -4 },
+    { type: "receipt", quantity: 10 },
+  ]);
+});
+
+it("returns 409 that names the stock balance for a too large write-off", async () => {
+  const { app, adminCookie, cookie } = await createAppWithProduct();
+  await createProduct(app, adminCookie, "ab-2");
+  await recordReceipt(app, cookie, { quantity: 10 });
+  // The stock of another product does not count.
+  await recordReceipt(app, cookie, { quantity: 50 }, 2);
+
+  const response = await recordWriteOff(app, cookie, { quantity: 11 });
+
+  expect(response.status).toBe(409);
+  expect(response.body).toEqual({
+    error: {
+      code: "CONFLICT",
+      message: "Not enough in stock: the stock balance is 10",
+    },
+  });
+  const product = await get(app, cookie, "/products/1");
+  expect(product.body.stockBalance).toBe(10);
+  const history = await get(app, cookie, "/products/1/movements");
+  expect(history.body).toMatchObject([{ type: "receipt", quantity: 10 }]);
+});
+
 it.each([
   ["no body", undefined, ["quantity"]],
   ["a zero quantity", { quantity: 0 }, ["quantity"]],
@@ -101,16 +173,20 @@ it.each([
 ])("returns 400 that names the fields for %s", async (_name, body, fields) => {
   const { app, cookie } = await createAppWithProduct();
 
-  const response = await recordReceipt(app, cookie, body);
+  await recordReceipt(app, cookie, { quantity: 10 });
 
-  expect(response.status).toBe(400);
-  expect(response.body).toEqual({
-    error: { code: "BAD_REQUEST", message: expect.any(String) },
-  });
-  const problems: string[] = response.body.error.message.split("; ");
-  expect(problems.map((problem) => problem.split(":")[0])).toEqual(fields);
+  for (const record of [recordReceipt, recordWriteOff]) {
+    const response = await record(app, cookie, body);
+
+    expect(response.status).toBe(400);
+    expect(response.body).toEqual({
+      error: { code: "BAD_REQUEST", message: expect.any(String) },
+    });
+    const problems: string[] = response.body.error.message.split("; ");
+    expect(problems.map((problem) => problem.split(":")[0])).toEqual(fields);
+  }
   const product = await get(app, cookie, "/products/1");
-  expect(product.body.stockBalance).toBe(0);
+  expect(product.body.stockBalance).toBe(10);
 });
 
 it.each([
@@ -131,10 +207,16 @@ it.each([
 ])("accepts %s", async (_name, body, expected) => {
   const { app, cookie } = await createAppWithProduct();
 
-  const response = await recordReceipt(app, cookie, body);
+  const receipt = await recordReceipt(app, cookie, body);
+  const writeOff = await recordWriteOff(app, cookie, body);
 
-  expect(response.status).toBe(201);
-  expect(response.body).toMatchObject(expected);
+  expect(receipt.status).toBe(201);
+  expect(receipt.body).toMatchObject(expected);
+  expect(writeOff.status).toBe(201);
+  expect(writeOff.body).toMatchObject({
+    ...expected,
+    quantity: -body.quantity,
+  });
 });
 
 it("shows the movements of one product to both roles, newest first", async () => {
@@ -223,9 +305,10 @@ it.each(["2", "0", "-1", "1.0", "1abc", "0x1", "%201", "9".repeat(30)])(
     const { app, cookie } = await createAppWithProduct();
 
     const receipt = await recordReceipt(app, cookie, { quantity: 1 }, id);
+    const writeOff = await recordWriteOff(app, cookie, { quantity: 1 }, id);
     const history = await get(app, cookie, `/products/${id}/movements`);
 
-    for (const response of [receipt, history]) {
+    for (const response of [receipt, writeOff, history]) {
       expect(response.status).toBe(404);
       expect(response.body).toEqual({
         error: { code: "NOT_FOUND", message: "Product not found" },
@@ -236,26 +319,51 @@ it.each(["2", "0", "-1", "1.0", "1abc", "0x1", "%201", "9".repeat(30)])(
 
 it("returns 401 without a session and records nothing", async () => {
   const { app, cookie } = await createAppWithProduct();
+  await recordReceipt(app, cookie, { quantity: 10 });
 
   const receipt = await recordReceipt(app, "", { quantity: 1 });
+  const writeOff = await recordWriteOff(app, "", { quantity: 1 });
   const history = await get(app, "", "/products/1/movements");
 
   expect(receipt.status).toBe(401);
+  expect(writeOff.status).toBe(401);
   expect(history.status).toBe(401);
-  expect((await get(app, cookie, "/products/1/movements")).body).toEqual([]);
+  const recorded = await get(app, cookie, "/products/1/movements");
+  expect(recorded.body).toMatchObject([{ id: 1, quantity: 10 }]);
 });
 
-it("records nothing for an employee deactivated during the request", async () => {
+it.each(["receipts", "write-offs"])(
+  "records nothing in %s for an employee deactivated during the request",
+  async (endpoint) => {
+    const { app, adminCookie, cookie } = await createAppWithProduct();
+    await recordReceipt(app, adminCookie, { quantity: 10 });
+    const movement = await startRequest(
+      app,
+      `/products/1/${endpoint}`,
+      cookie,
+      { quantity: 1 },
+    );
+    await deactivateTaras(app, adminCookie);
+
+    expect(await movement.finish()).toBe(401);
+
+    const history = await get(app, adminCookie, "/products/1/movements");
+    expect(history.body).toMatchObject([{ id: 1, quantity: 10 }]);
+  },
+);
+
+it("lets only one of two simultaneous write-offs take the last stock", async () => {
   const { app, adminCookie, cookie } = await createAppWithProduct();
-  const receipt = await startRequest(app, "/products/1/receipts", cookie, {
-    quantity: 1,
-  });
-  await deactivateTaras(app, adminCookie);
+  await recordReceipt(app, cookie, { quantity: 10 });
+  const path = "/products/1/write-offs";
+  const byAdmin = await startRequest(app, path, adminCookie, { quantity: 6 });
+  const byTaras = await startRequest(app, path, cookie, { quantity: 6 });
 
-  expect(await receipt.finish()).toBe(401);
+  const statuses = await Promise.all([byAdmin.finish(), byTaras.finish()]);
 
-  const history = await get(app, adminCookie, "/products/1/movements");
-  expect(history.body).toEqual([]);
+  expect(statuses.sort()).toEqual([201, 409]);
+  const product = await get(app, cookie, "/products/1");
+  expect(product.body.stockBalance).toBe(4);
 });
 
 it.each(["put", "patch", "delete"] as const)(
