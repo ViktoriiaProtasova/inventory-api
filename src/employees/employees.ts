@@ -81,7 +81,14 @@ export function deactivateEmployee(
   );
 }
 
-function isActiveAdmin(db: Pick<Database, "select">, id: number): boolean {
+/**
+ * Checks that an acting employee is still an active admin. Call it in the same
+ * "immediate" transaction as the change that it protects.
+ */
+export function isActiveAdmin(
+  db: Pick<Database, "select">,
+  id: number,
+): boolean {
   const admin = db
     .select({ id: employees.id })
     .from(employees)

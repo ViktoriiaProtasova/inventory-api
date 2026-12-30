@@ -51,6 +51,16 @@ export async function createStorekeeper(
   expect(response.status).toBe(201);
 }
 
+/** Creates admin petro through the API, logs in as them, returns the cookie. */
+export async function logInAsSecondAdmin(app: Express, cookie: string) {
+  const response = await request(app)
+    .post("/employees")
+    .set("Cookie", cookie)
+    .send({ username: "petro", password: PASSWORD, role: "admin" });
+  expect(response.status).toBe(201);
+  return (await logIn(app, { username: "petro" })).cookie;
+}
+
 /** Returns 200 if the cookie belongs to a valid session, otherwise 401. */
 export async function getMeStatus(app: Express, cookie: string) {
   const response = await request(app).get("/auth/me").set("Cookie", cookie);

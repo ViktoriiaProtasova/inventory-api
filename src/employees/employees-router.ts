@@ -7,6 +7,7 @@ import type { Database } from "../db/database.ts";
 import { employees } from "../db/schema.ts";
 import { describeProblems } from "../describe-problems.ts";
 import { sendError } from "../http/errors.ts";
+import { idSchema } from "../http/id-schema.ts";
 import { passwordSchema, usernameSchema } from "./credentials.ts";
 import {
   createEmployee,
@@ -21,9 +22,6 @@ const newEmployeeSchema = z.object({
   password: z.string("must be a string").pipe(passwordSchema),
   role: z.enum(roles, `must be one of: ${roles.join(", ")}`),
 });
-
-// Only digits: `Number` also accepts forms such as "0x2" and "2.0".
-const idSchema = z.string().regex(/^\d+$/).transform(Number);
 
 /** Must be mounted after `requireSession` and the JSON body parser. */
 export function createEmployeesRouter(db: Database): Router {
