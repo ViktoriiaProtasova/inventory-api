@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import type { Express } from "express";
 import request from "supertest";
 import { expect, it } from "vitest";
@@ -6,6 +7,7 @@ import {
   createAppWithStorekeeper,
   logInAsSecondAdmin,
 } from "../auth/test-login.ts";
+import { employees } from "../db/schema.ts";
 import { startRequest } from "../http/test-request.ts";
 
 const VALID = { sku: "ab-1", name: "Green tea", unit: "g" };
@@ -19,6 +21,26 @@ const GREEN_TEA = {
 
 function createProduct(app: Express, cookie: string, body?: object) {
   return request(app).post("/products").set("Cookie", cookie).send(body);
+}
+
+function changeProduct(
+  app: Express,
+  cookie: string,
+  body?: object,
+  id: number | string = 1,
+) {
+  return request(app).patch(`/products/${id}`).set("Cookie", cookie).send(body);
+}
+
+function deleteProduct(app: Express, cookie: string, id: number | string = 1) {
+  return request(app).delete(`/products/${id}`).set("Cookie", cookie);
+}
+
+function recordReceipt(app: Express, cookie: string, id = 1) {
+  return request(app)
+    .post(`/products/${id}/receipts`)
+    .set("Cookie", cookie)
+    .send({ quantity: 10 });
 }
 
 function get(app: Express, cookie: string, path: string) {
@@ -143,15 +165,19 @@ it("lists products by id and allows equal names", async () => {
 });
 
 it("does not give the id of a deleted product to a new one", async () => {
-  const { db, app, cookie } = await createAppWithSession();
+  const { app, cookie } = await createAppWithSession();
   await createProduct(app, cookie, VALID);
-  // Not through the API, because it cannot delete products yet.
-  db.$client.exec("DELETE FROM products");
+  await deleteProduct(app, cookie);
 
+  // The SKU of the deleted product can be used again.
   const response = await createProduct(app, cookie, VALID);
 
+  expect(response.status).toBe(201);
   expect(response.body).toEqual({ ...GREEN_TEA, id: 2 });
   expect((await get(app, cookie, "/products/1")).status).toBe(404);
+  expect((await recordReceipt(app, cookie, 1)).status).toBe(404);
+  const product = await get(app, cookie, "/products/2");
+  expect(product.body.stockBalance).toBe(0);
 });
 
 it.each(["2", "0", "-1", "1.0", "1abc", "0x1", "%201", "9".repeat(30)])(
@@ -211,3 +237,256 @@ it("creates nothing for an admin deactivated during the request", async () => {
 
   expect((await get(app, olenaCookie, "/products")).body).toEqual([]);
 });
+
+it.each([
+  ["the SKU", { sku: "cd-2" }, { sku: "CD-2" }],
+  ["the name", { name: "  Black tea " }, { name: "Black tea" }],
+  ["the unit", { unit: "pcs" }, { unit: "pcs" }],
+  [
+    "all fields and ignores unknown ones",
+    { id: 7, sku: "cd-2", name: "Black tea", unit: "pcs", stockBalance: 5 },
+    { sku: "CD-2", name: "Black tea", unit: "pcs" },
+  ],
+])("changes %s", async (_name, body, expected) => {
+  const { app, cookie } = await createAppWithSession();
+  await createProduct(app, cookie, VALID);
+  await createProduct(app, cookie, { ...VALID, sku: "other" });
+
+  const response = await changeProduct(app, cookie, body);
+
+  expect(response.status).toBe(200);
+  expect(response.body).toEqual({ ...GREEN_TEA, ...expected });
+  expect((await get(app, cookie, "/products")).body).toEqual([
+    { ...GREEN_TEA, ...expected },
+    { ...GREEN_TEA, id: 2, sku: "OTHER" },
+  ]);
+});
+
+it.each([
+  ["no body", undefined, "must have at least one of: sku, name, unit"],
+  ["an empty object", {}, "must have at least one of: sku, name, unit"],
+  [
+    "only unknown fields",
+    { stockBalance: 5 },
+    "must have at least one of: sku, name, unit",
+  ],
+  [
+    "an invalid SKU next to a valid name",
+    { sku: "ab 1", name: "Black tea" },
+    expect.stringMatching(/^sku: /),
+  ],
+  ["a name of spaces", { name: "   " }, expect.stringMatching(/^name: /)],
+  ["null as name", { name: null }, expect.stringMatching(/^name: /)],
+  ["an unknown unit", { unit: "kg" }, expect.stringMatching(/^unit: /)],
+])("returns 400 and changes nothing for %s", async (_name, body, message) => {
+  const { app, cookie } = await createAppWithSession();
+  await createProduct(app, cookie, VALID);
+
+  const response = await changeProduct(app, cookie, body);
+
+  expect(response.status).toBe(400);
+  expect(response.body).toEqual({ error: { code: "BAD_REQUEST", message } });
+  expect((await get(app, cookie, "/products/1")).body).toEqual(GREEN_TEA);
+});
+
+it.each(["2", "0", "-1", "1.0", "1abc", "9".repeat(30)])(
+  "returns 404 for a change of the id %s",
+  async (id) => {
+    const { app, cookie } = await createAppWithSession();
+    await createProduct(app, cookie, VALID);
+
+    const response = await changeProduct(app, cookie, { name: "x" }, id);
+
+    expect(response.status).toBe(404);
+    expect(response.body).toEqual({
+      error: { code: "NOT_FOUND", message: "Product not found" },
+    });
+    expect((await get(app, cookie, "/products")).body).toEqual([GREEN_TEA]);
+  },
+);
+
+it("returns 409 for a change to a taken SKU in another letter case", async () => {
+  const { app, cookie } = await createAppWithSession();
+  await createProduct(app, cookie, VALID);
+  await createProduct(app, cookie, { ...VALID, sku: "cd-2" });
+
+  const response = await changeProduct(app, cookie, {
+    sku: "Cd-2",
+    name: "Black tea",
+  });
+
+  expect(response.status).toBe(409);
+  expect(response.body).toEqual({
+    error: { code: "CONFLICT", message: "The SKU is already taken" },
+  });
+  expect((await get(app, cookie, "/products/1")).body).toEqual(GREEN_TEA);
+});
+
+it.each(["AB-1", "ab-1", "Ab-1"])(
+  "accepts the product's own SKU sent as %s",
+  async (sku) => {
+    const { app, cookie } = await createAppWithSession();
+    await createProduct(app, cookie, VALID);
+
+    const response = await changeProduct(app, cookie, {
+      sku,
+      name: "Black tea",
+    });
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ ...GREEN_TEA, name: "Black tea" });
+  },
+);
+
+it("changes the SKU and name of a product with movements and keeps the history", async () => {
+  const { app, cookie } = await createAppWithSession();
+  await createProduct(app, cookie, VALID);
+  await recordReceipt(app, cookie);
+  const before = await get(app, cookie, "/products/1/movements");
+  const expected = {
+    ...GREEN_TEA,
+    sku: "CD-2",
+    name: "Black tea",
+    stockBalance: 10,
+  };
+
+  // The current unit is allowed too.
+  const response = await changeProduct(app, cookie, {
+    sku: "cd-2",
+    name: "Black tea",
+    unit: "g",
+  });
+
+  expect(response.status).toBe(200);
+  expect(response.body).toEqual(expected);
+  expect((await get(app, cookie, "/products/1")).body).toEqual(expected);
+  const after = await get(app, cookie, "/products/1/movements");
+  expect(after.body).toHaveLength(1);
+  expect(after.body).toEqual(before.body);
+});
+
+it("returns 409 for another unit of a product with movements, even at a stock balance of 0", async () => {
+  const { app, cookie } = await createAppWithSession();
+  await createProduct(app, cookie, VALID);
+  await recordReceipt(app, cookie);
+  const writeOff = await request(app)
+    .post("/products/1/write-offs")
+    .set("Cookie", cookie)
+    .send({ quantity: 10 });
+  expect(writeOff.status).toBe(201);
+
+  const response = await changeProduct(app, cookie, {
+    sku: "cd-2",
+    name: "Black tea",
+    unit: "pcs",
+  });
+
+  expect(response.status).toBe(409);
+  expect(response.body).toEqual({
+    error: {
+      code: "CONFLICT",
+      message: "The unit cannot change because the product has movements",
+    },
+  });
+  expect((await get(app, cookie, "/products/1")).body).toEqual(GREEN_TEA);
+});
+
+it("deletes only the given product when it has no movements", async () => {
+  const { app, cookie } = await createAppWithSession();
+  await createProduct(app, cookie, VALID);
+  await createProduct(app, cookie, { ...VALID, sku: "cd-2" });
+
+  const response = await deleteProduct(app, cookie);
+
+  expect(response.status).toBe(204);
+  expect(response.text).toBe("");
+  expect((await get(app, cookie, "/products")).body).toEqual([
+    { ...GREEN_TEA, id: 2, sku: "CD-2" },
+  ]);
+  expect((await get(app, cookie, "/products/1")).status).toBe(404);
+  expect((await deleteProduct(app, cookie)).status).toBe(404);
+});
+
+it("returns 409 for the deletion of a product with movements", async () => {
+  const { app, cookie } = await createAppWithSession();
+  await createProduct(app, cookie, VALID);
+  await recordReceipt(app, cookie);
+
+  const response = await deleteProduct(app, cookie);
+
+  expect(response.status).toBe(409);
+  expect(response.body).toEqual({
+    error: {
+      code: "CONFLICT",
+      message: "The product cannot be deleted because it has movements",
+    },
+  });
+  expect((await get(app, cookie, "/products/1")).body).toEqual({
+    ...GREEN_TEA,
+    stockBalance: 10,
+  });
+  const history = await get(app, cookie, "/products/1/movements");
+  expect(history.body).toHaveLength(1);
+});
+
+it.each(["2", "0", "-1", "1.0", "1abc", "9".repeat(30)])(
+  "returns 404 for the deletion of the id %s",
+  async (id) => {
+    const { app, cookie } = await createAppWithSession();
+    await createProduct(app, cookie, VALID);
+
+    const response = await deleteProduct(app, cookie, id);
+
+    expect(response.status).toBe(404);
+    expect(response.body).toEqual({
+      error: { code: "NOT_FOUND", message: "Product not found" },
+    });
+    expect((await get(app, cookie, "/products")).body).toEqual([GREEN_TEA]);
+  },
+);
+
+it("changes and deletes nothing for a storekeeper or without a session", async () => {
+  const { app, adminCookie, cookie } = await createAppWithStorekeeper();
+  await createProduct(app, adminCookie, VALID);
+
+  for (const [sender, status] of [
+    [cookie, 403],
+    ["", 401],
+  ] as const) {
+    const change = await changeProduct(app, sender, { name: "Black tea" });
+    const deletion = await deleteProduct(app, sender);
+    expect(change.status).toBe(status);
+    expect(deletion.status).toBe(status);
+  }
+
+  const list = await get(app, adminCookie, "/products");
+  expect(list.body).toEqual([GREEN_TEA]);
+});
+
+it.each(["PATCH", "DELETE"] as const)(
+  "does not carry out a %s by an admin who loses access during the request",
+  async (method) => {
+    const { db, app, cookie: olenaCookie } = await createAppWithSession();
+    const petroCookie = await logInAsSecondAdmin(app, olenaCookie);
+    await createProduct(app, olenaCookie, VALID);
+    const body = { name: "Black tea" };
+    const path = "/products/1";
+    const byPetro = await startRequest(app, path, petroCookie, body, method);
+    const byOlena = await startRequest(app, path, olenaCookie, body, method);
+    const deactivation = await request(app)
+      .post("/employees/2/deactivate")
+      .set("Cookie", olenaCookie);
+    expect(deactivation.status).toBe(204);
+    // No endpoint changes a role, so the test does it in the database.
+    db.update(employees)
+      .set({ role: "storekeeper" })
+      .where(eq(employees.id, 1))
+      .run();
+
+    expect(await byPetro.finish()).toBe(401);
+    expect(await byOlena.finish()).toBe(401);
+
+    const list = await get(app, olenaCookie, "/products");
+    expect(list.body).toEqual([GREEN_TEA]);
+  },
+);

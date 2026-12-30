@@ -5,14 +5,16 @@ import type { Express } from "express";
 import { onTestFinished } from "vitest";
 
 /**
- * Sends a POST request without its body and waits until the session check has
- * let it through. `finish` sends the body and returns the response status.
+ * Sends a request, POST by default, without its body and waits until the
+ * session check has let it through. `finish` sends the body and returns the
+ * response status.
  */
 export async function startRequest(
   app: Express,
   path: string,
   cookie: string,
   body: object = {},
+  method: "POST" | "PATCH" | "DELETE" = "POST",
 ) {
   const server = app.listen(0, "127.0.0.1");
   onTestFinished(() => {
@@ -25,7 +27,7 @@ export async function startRequest(
     host: "127.0.0.1",
     port,
     path,
-    method: "POST",
+    method,
     agent: false,
     headers: {
       Cookie: cookie,
